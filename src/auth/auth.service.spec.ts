@@ -1,0 +1,114 @@
+import { ConflictException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import * as bcrypt from 'bcryptjs';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { AuthService } from './auth.service.js';
+import { RegisterDto } from './dto/register.dto.js';
+
+type CreatedUserInput = {
+  name: string;
+  ecorreo: string;
+  phone?: string;
+  password: string;
+};
+
+describe('AuthService', () => {
+  let service: AuthService;
+  let findUser: ReturnType<typeof vi.fn>;
+  let createUser: ReturnType<typeof vi.fn>;
+  let whereUser: ReturnType<typeof vi.fn>;
+  let userModel: { select: ReturnType<typeof vi.fn> };
+
+  beforeEach(async () => {
+    findUser = vi.fn().mockResolvedValue(null);
+    createUser = vi.fn().mockImplementation(async (data: CreatedUserInput) => ({
+      id: 'user-id',
+      name: data.name,
+      ecorreo: data.ecorreo,
+      phone: data.phone ?? null,
+      role: 'EMPLEADO',
+      isActive: true,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    }));
+    whereUser = vi.fn().mockReturnValue({ first: findUser });
+    userModel = {
+      select: vi.fn().mockReturnValue({
+        where: whereUser,
+        create: createUser,
+      }),
+    };
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        AuthService,
+        {
+          provide: PrismaService,
+          useValue: { orm: { public: { User: userModel } } },
+        },
+      ],
+    }).compile();
+
+    service = moduleRef.get(AuthService);
+  });
+
+  it('hashes the password and returns only public user data', async () => {
+    const result = await service.register({
+      name: ' Ana Torres ',
+      ecorreo: 'ANA@EMPRESA.COM',
+      password: 'ClaveSegura123',
+    } as RegisterDto);
+
+    const savedUser = createUser.mock.calls[0]?.[0] as CreatedUserInput;
+    expect(await bcrypt.compare('ClaveSegura123', savedUser.password)).toBe(
+      true,
+    );
+    expect(savedUser.password).not.toBe('ClaveSegura123');
+    expect(savedUser.ecorreo).toBe('ana@empresa.com');
+    expect(savedUser).not.toHaveProperty('phone');
+    expect(result.user).not.toHaveProperty('password');
+    expect(result.message).toBe('La cuenta se creó correctamente.');
+  });
+
+  it('rejects an already registered email without creating a user', async () => {
+    findUser.mockResolvedValue({ id: 'existing-id' });
+
+    await expect(
+      service.register({
+        name: 'Ana Torres',
+        ecorreo: 'ana@empresa.com',
+        password: 'ClaveSegura123',
+      } as RegisterDto),
+    ).rejects.toThrow(
+      new ConflictException('El correo electrónico ya está registrado.'),
+    );
+    expect(createUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects passwords longer than bcrypt supports before querying the database', async () => {
+    await expect(
+      service.register({
+        name: 'Ana Torres',
+        ecorreo: 'ana@empresa.com',
+        password: 'a'.repeat(73),
+      } as RegisterDto),
+    ).rejects.toThrow('La contraseña no puede superar los 72 bytes.');
+
+    expect(whereUser).not.toHaveBeenCalled();
+  });
+
+  it('converts a database uniqueness race into a clear conflict', async () => {
+    const duplicateError = Object.assign(new Error('duplicate key'), {
+      code: '23505',
+    });
+    createUser.mockRejectedValue(duplicateError);
+
+    await expect(
+      service.register({
+        name: 'Ana Torres',
+        ecorreo: 'ana@empresa.com',
+        password: 'ClaveSegura123',
+      } as RegisterDto),
+    ).rejects.toThrow('El correo electrónico ya está registrado.');
+  });
+});

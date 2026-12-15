@@ -182,6 +182,23 @@ El script `src/prisma/seed.ts` pobla usuarios activos para los 3 roles, un usuar
 
 ---
 
+## Registro de cuenta
+
+Para registrar un empleado, envía `POST /api/auth/register` con `name`, `ecorreo` y `password`; `phone` es opcional. La contraseña debe tener al menos 8 caracteres. Las cuentas nuevas reciben el rol `EMPLEADO` definido en el schema.
+
+```json
+{
+  "name": "Ana Torres",
+  "ecorreo": "ana@empresa.com",
+  "password": "ClaveSegura123",
+  "phone": "+51 987 654 321"
+}
+```
+
+La respuesta confirma la creación y contiene los datos públicos de la cuenta; nunca incluye la contraseña. Si el correo ya está registrado o los datos no son válidos, la API responde con un error en español.
+
+---
+
 ## Reglas de Negocio, Roles y Ciclo de Vida
 
 ### Matriz de Permisos por Rol (`Role`)

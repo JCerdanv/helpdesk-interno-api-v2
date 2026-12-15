@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { SanitizeResponseInterceptor } from './common/interceptors/sanitize-response.interceptor.js';
+import { createSpanishValidationException } from './common/validation.js';
 import { swaggerCustomJsStr } from './config/swagger-custom.js';
 
 // review: Carga .env de forma nativa en Node.js (evitando import 'dotenv/config'); ignora si en producción las variables vienen del sistema
@@ -33,6 +34,7 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
       transform: true,
       transformOptions: { enableImplicitConversion: true },
+      exceptionFactory: createSpanishValidationException,
     }),
   );
   app.useGlobalFilters(new AllExceptionsFilter());
