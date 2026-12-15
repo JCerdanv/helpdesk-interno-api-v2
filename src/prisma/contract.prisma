@@ -1,21 +1,182 @@
 // use prisma-8
+// src/prisma/contract.prisma
 
-model User {
-  id        Int                @id @default(autoincrement())
-  email     String             @unique
-  username  String?
-  name      String?
-  posts     Post[]
-  createdAt DateTime           @default(now()) @onCreate(now())
-  updatedAt temporal.UpdatedAt
+// review: Conjuntos cerrados de valores permitidos para roles, estados, prioridades, canales y notificaciones
+enum Role {
+  ADMIN
+  AGENTE
+  EMPLEADO
 }
 
-model Post {
-  id        Int                @id @default(autoincrement())
+enum TicketStatus {
+  ABIERTO
+  EN_PROCESO
+  RESUELTO
+  CERRADO
+}
+
+enum TicketPriority {
+  BAJA
+  MEDIA
+  ALTA
+  URGENTE
+}
+
+enum TicketChannel {
+  WEB
+  WHATSAPP
+  FACEBOOK
+  TELEFONO
+  SMS
+  CORREO
+}
+
+enum NotificationType {
+  TICKET_CREATED
+  TICKET_ASSIGNED
+  STATUS_CHANGED
+  NEW_COMMENT
+}
+
+// review: Tabla de usuarios con ecorreo único, soporte JWT (tokenVersion), contacto y Soft Delete
+model User {
+  id              String             @id @onCreate(uuid())
+  name            String
+  ecorreo         String             @unique
+  phone           String?
+  password        String
+  role            Role               @default(EMPLEADO)
+  isActive        Boolean            @default(true)
+  tokenVersion    Int                @default(0)
+  lastLoginAt     DateTime?
+  deletedAt       DateTime?
+  deletedById     String?
+  createdTickets  Ticket[]           @relation("TicketCreator")
+  assignedTickets Ticket[]           @relation("TicketAssignee")
+  comments        Comment[]
+  ticketHistories TicketHistory[]
+  notifications   Notification[]
+  createdAt       DateTime           @default(now()) @onCreate(now())
+  updatedAt       temporal.UpdatedAt
+
+  @@index([role])
+  @@index([isActive])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+// review: Catálogo de categorías con slug/color para gráficos de frontend y Soft Delete
+model Category {
+  id          String             @id @onCreate(uuid())
+  name        String             @unique
+  slug        String             @unique
+  description String?
+  color       String?            @default("#3B82F6")
+  isActive    Boolean            @default(true)
+  deletedAt   DateTime?
+  deletedById String?
+  tickets     Ticket[]
+  createdAt   DateTime           @default(now()) @onCreate(now())
+  updatedAt   temporal.UpdatedAt
+
+  @@index([isActive])
+  @@index([deletedAt])
+  @@map("categories")
+}
+
+// review: Entidad central de tickets con canal omnicanal, SLA timestamps, calificación CSAT y Soft/Hard Delete seguro
+model Ticket {
+  id              String             @id @onCreate(uuid())
+  code            String             @unique
+  title           String
+  description     String
+  status          TicketStatus       @default(ABIERTO)
+  priority        TicketPriority     @default(MEDIA)
+  channel         TicketChannel      @default(WEB)
+  contactInfo     String?
+  creator         User               @relation("TicketCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  creatorId       String
+  assignee        User?              @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assigneeId      String?
+  category        Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryId      String
+  comments        Comment[]
+  histories       TicketHistory[]
+  notifications   Notification[]
+  firstResponseAt DateTime?
+  resolvedAt      DateTime?
+  closedAt        DateTime?
+  rating          Int?
+  ratingComment   String?
+  ratedAt         DateTime?
+  deletedAt       DateTime?
+  deletedById     String?
+  createdAt       DateTime           @default(now()) @onCreate(now())
+  updatedAt       temporal.UpdatedAt
+
+  @@index([status])
+  @@index([priority])
+  @@index([channel])
+  @@index([categoryId])
+  @@index([creatorId])
+  @@index([assigneeId])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("tickets")
+}
+
+// review: Historial cronológico de conversación por ticket con notas internas (isInternal) y Soft Delete
+model Comment {
+  id          String             @id @onCreate(uuid())
+  content     String
+  isInternal  Boolean            @default(false)
+  ticket      Ticket             @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticketId    String
+  author      User               @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorId    String
+  deletedAt   DateTime?
+  deletedById String?
+  createdAt   DateTime           @default(now()) @onCreate(now())
+  updatedAt   temporal.UpdatedAt
+
+  @@index([ticketId, createdAt])
+  @@index([deletedAt])
+  @@map("comments")
+}
+
+// review: Bitácora forense de trazabilidad compatible con Interceptors y exportación de productividad CSV
+model TicketHistory {
+  id        String   @id @onCreate(uuid())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticketId  String
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  actorId   String
+  action    String
+  field     String?
+  oldValue  String?
+  newValue  String?
+  metadata  Json?
+  createdAt DateTime @default(now()) @onCreate(now())
+
+  @@index([ticketId, createdAt])
+  @@index([actorId])
+  @@map("ticket_histories")
+}
+
+// review: Bandeja persistente de notificaciones para WebSockets / Correo y futuro Frontend
+model Notification {
+  id        String           @id @onCreate(uuid())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  ticket    Ticket?          @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticketId  String?
+  type      NotificationType
   title     String
-  content   String?
-  author    User               @relation(fields: [authorId], references: [id])
-  authorId  Int
-  createdAt DateTime           @default(now()) @onCreate(now())
-  updatedAt temporal.UpdatedAt
+  message   String
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now()) @onCreate(now())
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
 }
