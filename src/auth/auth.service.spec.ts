@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { TokenService } from '@nestjs/authentication';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthService } from './auth.service.js';
@@ -17,10 +18,14 @@ describe('AuthService', () => {
   let findUser: ReturnType<typeof vi.fn>;
   let createUser: ReturnType<typeof vi.fn>;
   let whereUser: ReturnType<typeof vi.fn>;
+  let issueToken: ReturnType<typeof vi.fn>;
   let userModel: { select: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     findUser = vi.fn().mockResolvedValue(null);
+    issueToken = vi
+      .fn()
+      .mockResolvedValue({ accessToken: 'signed-token', expiresIn: 28800 });
     createUser = vi.fn().mockImplementation(async (data: CreatedUserInput) => ({
       id: 'user-id',
       name: data.name,
@@ -45,6 +50,10 @@ describe('AuthService', () => {
         {
           provide: PrismaService,
           useValue: { orm: { public: { User: userModel } } },
+        },
+        {
+          provide: TokenService,
+          useValue: { issue: issueToken },
         },
       ],
     }).compile();
@@ -110,5 +119,37 @@ describe('AuthService', () => {
         password: 'ClaveSegura123',
       } as RegisterDto),
     ).rejects.toThrow('El correo electrónico ya está registrado.');
+  });
+
+  it('issues a JWT only after verifying the stored password', async () => {
+    const password = await bcrypt.hash('ClaveSegura123', 10);
+    findUser.mockResolvedValue({
+      id: 'admin-id',
+      password,
+      isActive: true,
+      deletedAt: null,
+    });
+
+    await expect(
+      service.login({
+        ecorreo: 'ADMIN@HELPDESK.LOCAL',
+        password: 'ClaveSegura123',
+      }),
+    ).resolves.toEqual({ accessToken: 'signed-token', expiresIn: 28800 });
+    expect(issueToken).toHaveBeenCalledWith('admin-id', {
+      method: 'password',
+    });
+  });
+
+  it('rejects invalid login credentials without issuing a JWT', async () => {
+    await expect(
+      service.login({
+        ecorreo: 'desconocido@empresa.com',
+        password: 'ClaveSegura123',
+      }),
+    ).rejects.toThrow(
+      'El correo electrónico o la contraseña no son correctos.',
+    );
+    expect(issueToken).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,227 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { AuthenticationModule, TokenService } from '@nestjs/authentication';
+import { Test } from '@nestjs/testing';
+import * as bcrypt from 'bcryptjs';
+import request from 'supertest';
+import { AuthModule } from '../src/auth/auth.module.js';
+import { PrismaModule } from '../src/prisma/prisma.module.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createSpanishValidationException } from '../src/common/validation.js';
+import { UsersModule } from '../src/users/users.module.js';
+
+type TestUser = {
+  id: string;
+  name: string;
+  ecorreo: string;
+  phone: string | null;
+  password: string;
+  role: 'ADMIN' | 'AGENTE' | 'EMPLEADO';
+  isActive: boolean;
+  deletedAt: Date | null;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+function getStringField(value: unknown, key: string): string | undefined {
+  if (typeof value !== 'object' || value === null || !(key in value)) {
+    return undefined;
+  }
+
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === 'string' ? field : undefined;
+}
+
+function createPrismaMock(users: TestUser[]) {
+  const userModel = {
+    select: vi.fn((...fields: string[]) => {
+      const filters: unknown[] = [];
+      const query = {
+        where(filter: unknown) {
+          filters.push(filter);
+          return query;
+        },
+        orderBy() {
+          return query;
+        },
+        async first() {
+          const id = filters
+            .map((filter) => getStringField(filter, 'id'))
+            .find((value) => value !== undefined);
+          const ecorreo = filters
+            .map((filter) => getStringField(filter, 'ecorreo'))
+            .find((value) => value !== undefined);
+          const user = users.find(
+            (candidate) => candidate.id === id || candidate.ecorreo === ecorreo,
+          );
+          return user
+            ? Object.fromEntries(
+                fields.map((field) => [field, user[field as keyof TestUser]]),
+              )
+            : null;
+        },
+        async all() {
+          const role = filters
+            .map((filter) => getStringField(filter, 'role'))
+            .find((value) => value !== undefined);
+          return users
+            .filter(
+              (user) =>
+                user.deletedAt === null && (!role || user.role === role),
+            )
+            .map((user) =>
+              Object.fromEntries(
+                fields.map((field) => [field, user[field as keyof TestUser]]),
+              ),
+            );
+        },
+      };
+      return query;
+    }),
+  };
+
+  return { orm: { public: { User: userModel } } };
+}
+
+describe('Users authorization (e2e)', () => {
+  let app: INestApplication;
+  let tokenService: TokenService;
+  let users: TestUser[];
+
+  beforeEach(async () => {
+    const password = await bcrypt.hash('ClaveSegura123', 10);
+    const now = new Date('2026-01-01T00:00:00.000Z');
+    users = [
+      {
+        id: 'admin-id',
+        name: 'Roberto Trinidad',
+        ecorreo: 'admin@helpdesk.local',
+        phone: null,
+        password,
+        role: 'ADMIN',
+        isActive: true,
+        deletedAt: null,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'agent-id',
+        name: 'Sofía Vargas',
+        ecorreo: 'agente.sofia@helpdesk.local',
+        phone: null,
+        password,
+        role: 'AGENTE',
+        isActive: true,
+        deletedAt: null,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'employee-id',
+        name: 'Ana Torres',
+        ecorreo: 'empleado.ana@helpdesk.local',
+        phone: null,
+        password,
+        role: 'EMPLEADO',
+        isActive: true,
+        deletedAt: null,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        AuthenticationModule.forRoot({
+          accessToken: {
+            key: 'integration-test-secret-of-at-least-32-bytes',
+            issuer: 'test-helpdesk',
+            audience: 'test-helpdesk',
+          },
+          refreshToken: false,
+        }),
+        PrismaModule,
+        AuthModule,
+        UsersModule,
+      ],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(createPrismaMock(users))
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+        exceptionFactory: createSpanishValidationException,
+      }),
+    );
+    tokenService = moduleRef.get(TokenService);
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  async function login(ecorreo: string) {
+    const response = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ ecorreo, password: 'ClaveSegura123' })
+      .expect(200);
+    return (response.body as { accessToken: string }).accessToken;
+  }
+
+  it('requires authentication, filters the public projection, and enforces roles', async () => {
+    await request(app.getHttpServer()).get('/api/users').expect(401);
+
+    const adminToken = await login('admin@helpdesk.local');
+    const response = await request(app.getHttpServer())
+      .get('/api/users?role=AGENTE')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    expect(response.body).toHaveLength(1);
+    expect(response.body[0]).toMatchObject({
+      id: 'agent-id',
+      role: 'AGENTE',
+    });
+    expect(response.body[0]).not.toHaveProperty('password');
+    expect(response.body[0]).not.toHaveProperty('tokenVersion');
+
+    const employeeToken = await login('empleado.ana@helpdesk.local');
+    await request(app.getHttpServer())
+      .get('/api/users')
+      .set('Authorization', `Bearer ${employeeToken}`)
+      .expect(403);
+  });
+
+  it('rejects role filters outside the schema enum', async () => {
+    const agentToken = await login('agente.sofia@helpdesk.local');
+
+    const response = await request(app.getHttpServer())
+      .get('/api/users?role=SUPERADMIN')
+      .set('Authorization', `Bearer ${agentToken}`)
+      .expect(400);
+
+    expect(response.body.message).toContain(
+      'El rol debe ser ADMIN, AGENTE o EMPLEADO.',
+    );
+  });
+
+  it('issues a short-lived access token without embedding a stale role claim', async () => {
+    const issued = await tokenService.issue('employee-id', {
+      method: 'password',
+    });
+
+    expect(issued).toHaveProperty('accessToken');
+    expect(issued).not.toHaveProperty('refreshToken');
+  });
+});

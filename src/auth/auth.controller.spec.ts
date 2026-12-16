@@ -7,9 +7,14 @@ import { AuthService } from './auth.service.js';
 
 describe('AuthController', () => {
   let app: INestApplication;
-  const authService = { register: vi.fn() };
+  const authService = { login: vi.fn(), register: vi.fn() };
 
   beforeEach(async () => {
+    authService.login.mockReset();
+    authService.login.mockResolvedValue({
+      accessToken: 'signed-token',
+      expiresIn: 28800,
+    });
     authService.register.mockReset();
     authService.register.mockResolvedValue({
       message: 'La cuenta se creó correctamente.',
@@ -101,5 +106,25 @@ describe('AuthController', () => {
       'El correo electrónico debe tener un formato válido.',
     );
     expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it('issues a token from the public login endpoint', async () => {
+    await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({
+        ecorreo: 'ANA@EMPRESA.COM',
+        password: 'ClaveSegura123',
+      })
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toEqual({
+          accessToken: 'signed-token',
+          expiresIn: 28800,
+        });
+      });
+
+    expect(authService.login).toHaveBeenCalledWith(
+      expect.objectContaining({ ecorreo: 'ana@empresa.com' }),
+    );
   });
 });
