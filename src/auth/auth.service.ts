@@ -4,11 +4,13 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { TokenService } from '@nestjs/authentication';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { RegisterDto } from './dto/register.dto.js';
-import { JwtService } from '@nestjs/jwt';
 import { LoginDto } from './dto/login.dto.js';
+import { RegisterDto } from './dto/register.dto.js';
+
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('login-timing-placeholder', 10);
 
 function isUniqueConstraintViolation(error: unknown): boolean {
   return (
@@ -23,7 +25,7 @@ function isUniqueConstraintViolation(error: unknown): boolean {
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwtService: JwtService,
+    private readonly tokenService: TokenService,
   ) {}
 
   async register(input: RegisterDto) {
@@ -80,45 +82,33 @@ export class AuthService {
   }
 
   async login(input: LoginDto) {
-    const ecorreo = input.ecorreo.trim().toLowerCase();
+  const ecorreo = input.ecorreo.trim().toLowerCase();
 
-    const user = await this.prisma.orm.public.User.select(
-      'id',
-      'name',
-      'ecorreo',
-      'phone',
-      'password',
-      'role',
-      'isActive',
-      'tokenVersion',
-      'deletedAt',
-    )
-      .where({ ecorreo })
-      .first();
+  const user = await this.prisma.orm.public.User.select(
+    'id',
+    'password',
+    'isActive',
+    'deletedAt',
+  )
+    .where({ ecorreo })
+    .first();
 
-    if (
-      !user ||
-      !user.isActive ||
-      user.deletedAt !== null ||
-      !(await bcrypt.compare(input.password, user.password))
-    ) {
-      throw new UnauthorizedException('Credenciales inválidas.');
-    }
+  const passwordMatches = await bcrypt.compare(
+    input.password,
+    user?.password ?? DUMMY_PASSWORD_HASH,
+  );
 
-    const accessToken = await this.jwtService.signAsync({
-      sub: user.id,
-      tokenVersion: user.tokenVersion,
-    });
+  if (
+    !user ||
+    !passwordMatches ||
+    !user.isActive ||
+    user.deletedAt !== null
+  ) {
+    throw new UnauthorizedException(
+      'El correo electrónico o la contraseña no son correctos.',
+    );
+  }
 
-    return {
-      access_token: accessToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        ecorreo: user.ecorreo,
-        phone: user.phone,
-        role: user.role,
-      },
-    };
+  return this.tokenService.issue(user.id, { method: 'password' });
   }
 }

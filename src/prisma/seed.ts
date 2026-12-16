@@ -1,17 +1,12 @@
-// src/prisma/seed.ts
-
 import * as bcrypt from 'bcryptjs';
 import { db } from './db.js';
 
-// review: Carga .env de forma nativa en Node.js (evitando dotenv/config)
 try {
   process.loadEnvFile();
-} catch {}
+} catch { }
 
 async function main() {
   console.log('Iniciando seed completo de Help Desk Backend...');
-
-  // review: Hard Delete en orden inverso de dependencia usando .where().deleteAll() de Prisma 8
   await db.orm.public.Notification.where((f) => f.id.isNotNull()).deleteAll();
   await db.orm.public.TicketHistory.where((f) => f.id.isNotNull()).deleteAll();
   await db.orm.public.Comment.where((f) => f.id.isNotNull()).deleteAll();
@@ -19,11 +14,11 @@ async function main() {
   await db.orm.public.Category.where((f) => f.id.isNotNull()).deleteAll();
   await db.orm.public.User.where((f) => f.id.isNotNull()).deleteAll();
 
-  // review: Usa BCRYPT_SALT_ROUNDS del entorno para mantener consistencia con AuthService
+
   const saltRounds = Number(process.env.BCRYPT_SALT_ROUNDS ?? 10);
   const defaultPassword = await bcrypt.hash('Password123!', saltRounds);
 
-  // review: 1. Usuarios de los 3 roles obligatorios (ADMIN, AGENTE, EMPLEADO) + 1 usuario inactivo (Soft Delete)
+
   const [admin, agenteCarlos, agenteSofia, empleadoAna, empleadoLuis] =
     await db.orm.public.User.createAll([
       {
@@ -63,7 +58,7 @@ async function main() {
       },
     ]);
 
-  // review: Usuario dado de baja mediante Soft Delete para verificar exclusión en consultas y bloqueo JWT
+
   await db.orm.public.User.create({
     name: 'Ex Colaborador (Soft Delete)',
     ecorreo: 'baja@helpdesk.local',
@@ -75,7 +70,6 @@ async function main() {
     deletedById: admin.id,
   });
 
-  // review: 2. Catálogo de categorías activas + 1 categoría archivada mediante Soft Delete
   const [catHardware, catAccesos, catRedes, catSoftware] =
     await db.orm.public.Category.createAll([
       {
@@ -117,7 +111,6 @@ async function main() {
   const threeHoursAgo = new Date(now.getTime() - 3 * 60 * 60 * 1000);
   const oneHourAgo = new Date(now.getTime() - 1 * 60 * 60 * 1000);
 
-  // review: 3. Tickets en los 4 estados posibles, distintos canales omnicanal, SLA y CSAT
   const [ticketAbierto, ticketEnProceso, ticketResuelto, ticketCerrado] =
     await db.orm.public.Ticket.createAll([
       {
@@ -180,7 +173,6 @@ async function main() {
       },
     ]);
 
-  // review: 4. Comentarios públicos e internos (isInternal: true)
   await db.orm.public.Comment.createAll([
     {
       content: 'Hola Luis, ya revisé los logs de tu usuario VPN y estoy renovando el certificado.',
@@ -208,7 +200,6 @@ async function main() {
     },
   ]);
 
-  // review: 5. Bitácora de trazabilidad diaria (alimenta reporte CSV de productividad)
   await db.orm.public.TicketHistory.createAll([
     {
       ticketId: ticketEnProceso.id,
@@ -248,7 +239,6 @@ async function main() {
     },
   ]);
 
-  // review: 6. Notificaciones iniciales de prueba
   await db.orm.public.Notification.createAll([
     {
       userId: agenteSofia.id,

@@ -197,6 +197,10 @@ Para registrar un empleado, envía `POST /api/auth/register` con `name`, `ecorre
 
 La respuesta confirma la creación y contiene los datos públicos de la cuenta; nunca incluye la contraseña. Si el correo ya está registrado o los datos no son válidos, la API responde con un error en español.
 
+Para iniciar sesión, envía `POST /api/auth/login` con `ecorreo` y `password`; la respuesta incluye un JWT de acceso. El listado se consulta con `GET /api/users` y acepta el filtro opcional `role`, por ejemplo `GET /api/users?role=AGENTE`. Solo los roles `ADMIN` y `AGENTE` pueden acceder al listado.
+
+El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La creación de cuentas con roles internos (`ADMIN` o `AGENTE`) es responsabilidad exclusiva de un `ADMIN`; un empleado no puede asignarse esos roles.
+
 ---
 
 ## Reglas de Negocio, Roles y Ciclo de Vida
@@ -205,7 +209,7 @@ La respuesta confirma la creación y contiene los datos públicos de la cuenta; 
 
 | Recurso / Acción | `EMPLEADO` | `AGENTE` | `ADMIN` |
 | :--- | :---: | :---: | :---: |
-| **Usuarios y Roles** (`GET/PATCH/DELETE /users`) | Solo su perfil | Solo su perfil | Gestión completa |
+| **Usuarios y Roles** (`GET /users`, gestión de perfiles) | Solo su perfil; no puede listar ni asignarse roles internos | Puede listar usuarios y consultar su perfil | Puede listar y gestionar usuarios; único rol autorizado para crear cuentas internas |
 | **Catálogo de Categorías** (`GET /categories`) | Lectura (activas) | Lectura (activas) | CRUD completo + Soft/Hard Delete |
 | **Crear Ticket** (`POST /tasks`) | Sí (`creatorId` = JWT) | Sí | Sí |
 | **Listar / Ver Tickets** (`GET /tasks`, `GET /tasks/:id`) | Solo tickets propios | Todos los tickets | Todos los tickets |

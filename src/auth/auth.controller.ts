@@ -3,30 +3,31 @@ import {
   Controller,
   Get,
   HttpCode,
+  HttpStatus,
   Post,
   Req,
-  UseGuards,
 } from '@nestjs/common';
+import { Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
-  ApiOkResponse,
-  ApiBearerAuth,
 } from '@nestjs/swagger';
 import { AuthService } from './auth.service.js';
-import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
-import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { RegisterDto } from './dto/register.dto.js';
 
 @ApiTags('Autenticación')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @Public()
   @Post('register')
   @ApiOperation({ summary: 'Crear una cuenta de empleado' })
   @ApiCreatedResponse({ description: 'La cuenta se creó correctamente.' })
@@ -40,19 +41,20 @@ export class AuthController {
     return this.authService.register(input);
   }
 
+  @Public()
   @Post('login')
-  @HttpCode(200)
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Iniciar sesión y obtener un token JWT' })
-  @ApiOkResponse({ description: 'Autenticación exitosa.' })
-  @ApiUnauthorizedResponse({
-    description: 'Las credenciales no son válidas.',
+  @ApiOkResponse({ description: 'Token de acceso JWT.' })
+  @ApiBadRequestResponse({
+    description: 'Las credenciales tienen un formato inválido.',
   })
+  @ApiUnauthorizedResponse({ description: 'Credenciales incorrectas.' })
   login(@Body() input: LoginDto) {
     return this.authService.login(input);
   }
 
   @Get('profile')
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Obtener el perfil del usuario autenticado' })
   @ApiOkResponse({ description: 'Perfil obtenido correctamente.' })
@@ -66,7 +68,6 @@ export class AuthController {
         id: string;
         name: string;
         ecorreo: string;
-        phone: string | null;
         role: string;
       };
     },
