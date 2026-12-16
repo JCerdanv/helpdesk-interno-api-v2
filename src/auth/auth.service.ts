@@ -2,10 +2,13 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { JwtService } from '@nestjs/jwt';
+import { LoginDto } from './dto/login.dto.js';
 
 function isUniqueConstraintViolation(error: unknown): boolean {
   return (
@@ -18,7 +21,10 @@ function isUniqueConstraintViolation(error: unknown): boolean {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwtService: JwtService,
+  ) {}
 
   async register(input: RegisterDto) {
     if (Buffer.byteLength(input.password, 'utf8') > 72) {
@@ -71,5 +77,48 @@ export class AuthService {
 
       throw error;
     }
+  }
+
+  async login(input: LoginDto) {
+    const ecorreo = input.ecorreo.trim().toLowerCase();
+
+    const user = await this.prisma.orm.public.User.select(
+      'id',
+      'name',
+      'ecorreo',
+      'phone',
+      'password',
+      'role',
+      'isActive',
+      'tokenVersion',
+      'deletedAt',
+    )
+      .where({ ecorreo })
+      .first();
+
+    if (
+      !user ||
+      !user.isActive ||
+      user.deletedAt !== null ||
+      !(await bcrypt.compare(input.password, user.password))
+    ) {
+      throw new UnauthorizedException('Credenciales inválidas.');
+    }
+
+    const accessToken = await this.jwtService.signAsync({
+      sub: user.id,
+      tokenVersion: user.tokenVersion,
+    });
+
+    return {
+      access_token: accessToken,
+      user: {
+        id: user.id,
+        name: user.name,
+        ecorreo: user.ecorreo,
+        phone: user.phone,
+        role: user.role,
+      },
+    };
   }
 }
