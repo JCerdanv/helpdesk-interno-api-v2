@@ -1,5 +1,6 @@
 // src/tasks/tasks.service.ts
 
+import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   BadRequestException,   ForbiddenException,   Injectable,   Logger,
   NotFoundException,   StreamableFile,
@@ -25,7 +26,10 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
 export class TasksService {
   private readonly logger = new Logger(TasksService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+  private readonly prisma: PrismaService,
+  private readonly notificationsService: NotificationsService,
+) {}
 
   // review: Helper de tipado para resolver colecciones SELECT de Prisma ORM 8 RC como arreglos estándar
   private async toArray<T>(query: unknown): Promise<T[]> {
@@ -63,27 +67,16 @@ export class TasksService {
   }
 
   // review: US-19 · Persiste notificación en BD dentro de try/catch desacoplado para no abortar la operación principal
+  // review: US-19 y US-20 · Delega la notificación al canal desacoplado (BD + SMTP)
   private async notifyUserSafe(params: {
     userId: string;
     ticketId: string;
     type: 'TICKET_CREATED' | 'TICKET_ASSIGNED' | 'STATUS_CHANGED' | 'NEW_COMMENT';
     title: string;
     message: string;
-  }) {
-    try {
-      await this.prisma.orm.public.Notification.create({
-        userId: params.userId,
-        ticketId: params.ticketId,
-        type: params.type,
-        title: params.title,
-        message: params.message,
-      });
-    } catch (error) {
-      this.logger.warn(
-        `No se pudo persistir la notificación para usuario ${params.userId}: ${String(error)}`,
-      );
+    }) {
+      await this.notificationsService.dispatch(params);
     }
-  }
 
   // review: Escapa celdas CSV que contengan punto y coma, comillas o saltos de línea
   private escapeCsvCell(value: string | number | null | undefined): string {
