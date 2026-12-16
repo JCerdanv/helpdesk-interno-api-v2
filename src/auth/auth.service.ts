@@ -82,32 +82,33 @@ export class AuthService {
   }
 
   async login(input: LoginDto) {
-    const ecorreo = input.ecorreo.trim().toLowerCase();
-    const user = await this.prisma.orm.public.User.select(
-      'id',
-      'password',
-      'isActive',
-      'deletedAt',
-    )
-      .where({ ecorreo })
-      .first();
+  const ecorreo = input.ecorreo.trim().toLowerCase();
 
-    const passwordMatches = await bcrypt.compare(
-      input.password,
-      user?.password ?? DUMMY_PASSWORD_HASH,
+  const user = await this.prisma.orm.public.User.select(
+    'id',
+    'password',
+    'isActive',
+    'deletedAt',
+  )
+    .where({ ecorreo })
+    .first();
+
+  const passwordMatches = await bcrypt.compare(
+    input.password,
+    user?.password ?? DUMMY_PASSWORD_HASH,
+  );
+
+  if (
+    !user ||
+    !passwordMatches ||
+    !user.isActive ||
+    user.deletedAt !== null
+  ) {
+    throw new UnauthorizedException(
+      'El correo electrónico o la contraseña no son correctos.',
     );
+  }
 
-    if (
-      !user ||
-      !passwordMatches ||
-      !user.isActive ||
-      user.deletedAt !== null
-    ) {
-      throw new UnauthorizedException(
-        'El correo electrónico o la contraseña no son correctos.',
-      );
-    }
-
-    return this.tokenService.issue(user.id, { method: 'password' });
+  return this.tokenService.issue(user.id, { method: 'password' });
   }
 }

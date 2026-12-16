@@ -1,7 +1,16 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiOkResponse,
@@ -14,11 +23,11 @@ import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
 @ApiTags('Autenticación')
-@Public()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @Public()
   @Post('register')
   @ApiOperation({ summary: 'Crear una cuenta de empleado' })
   @ApiCreatedResponse({ description: 'La cuenta se creó correctamente.' })
@@ -32,6 +41,7 @@ export class AuthController {
     return this.authService.register(input);
   }
 
+  @Public()
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Iniciar sesión y obtener un token JWT' })
@@ -42,5 +52,26 @@ export class AuthController {
   @ApiUnauthorizedResponse({ description: 'Credenciales incorrectas.' })
   login(@Body() input: LoginDto) {
     return this.authService.login(input);
+  }
+
+  @Get('profile')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Obtener el perfil del usuario autenticado' })
+  @ApiOkResponse({ description: 'Perfil obtenido correctamente.' })
+  @ApiUnauthorizedResponse({
+    description: 'Token inválido o no proporcionado.',
+  })
+  profile(
+    @Req()
+    request: {
+      user: {
+        id: string;
+        name: string;
+        ecorreo: string;
+        role: string;
+      };
+    },
+  ) {
+    return request.user;
   }
 }
