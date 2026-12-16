@@ -1,15 +1,20 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { AuthService } from './auth.service.js';
+import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
 @ApiTags('Autenticación')
+@Public()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -25,5 +30,17 @@ export class AuthController {
   })
   register(@Body() input: RegisterDto) {
     return this.authService.register(input);
+  }
+
+  @Post('login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Iniciar sesión y obtener un token JWT' })
+  @ApiOkResponse({ description: 'Token de acceso JWT.' })
+  @ApiBadRequestResponse({
+    description: 'Las credenciales tienen un formato inválido.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Credenciales incorrectas.' })
+  login(@Body() input: LoginDto) {
+    return this.authService.login(input);
   }
 }

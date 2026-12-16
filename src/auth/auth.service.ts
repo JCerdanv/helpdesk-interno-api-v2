@@ -2,10 +2,15 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { TokenService } from '@nestjs/authentication';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
+
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('login-timing-placeholder', 10);
 
 function isUniqueConstraintViolation(error: unknown): boolean {
   return (
@@ -18,7 +23,10 @@ function isUniqueConstraintViolation(error: unknown): boolean {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tokenService: TokenService,
+  ) {}
 
   async register(input: RegisterDto) {
     if (Buffer.byteLength(input.password, 'utf8') > 72) {
@@ -71,5 +79,35 @@ export class AuthService {
 
       throw error;
     }
+  }
+
+  async login(input: LoginDto) {
+    const ecorreo = input.ecorreo.trim().toLowerCase();
+    const user = await this.prisma.orm.public.User.select(
+      'id',
+      'password',
+      'isActive',
+      'deletedAt',
+    )
+      .where({ ecorreo })
+      .first();
+
+    const passwordMatches = await bcrypt.compare(
+      input.password,
+      user?.password ?? DUMMY_PASSWORD_HASH,
+    );
+
+    if (
+      !user ||
+      !passwordMatches ||
+      !user.isActive ||
+      user.deletedAt !== null
+    ) {
+      throw new UnauthorizedException(
+        'El correo electrónico o la contraseña no son correctos.',
+      );
+    }
+
+    return this.tokenService.issue(user.id, { method: 'password' });
   }
 }
