@@ -37,12 +37,21 @@ export class TasksService {
   }
 
 
-  // review: Genera código correlativo humano (TCK-0001, TCK-0002...)
+  // review: Genera código correlativo humano único tomando el máximo actual (evita colisiones tickets_code_key)
   private async generateNextCode(): Promise<string> {
-    const rows = await this.toArray<{ id: string }>(
-      this.prisma.orm.public.Ticket.select('id').where((f) => f.id.isNotNull()),
-    );
-    return `TCK-${String(rows.length + 1).padStart(4, '0')}`;
+    const latest = await this.prisma.orm.public.Ticket.select('code')
+      .orderBy((f) => f.code.desc())
+      .first();
+
+    let nextNumber = 1;
+    if (latest?.code) {
+      const match = latest.code.match(/(\d+)$/);
+      if (match) {
+        nextNumber = Number(match[1]) + 1;
+      }
+    }
+
+    return `TCK-${String(nextNumber).padStart(4, '0')}`;
   }
 
 
@@ -150,22 +159,26 @@ export class TasksService {
     };
   }
 
-  // review: US-11 y US-12 · EMPLEADO solo ve sus tickets; ADMIN y AGENTE ven todos con filtros encadenados
+ 
+  // review: US-11 y US-12 · Consulta detalle verificando propiedad (Ownership) para EMPLEADO
+  // review: US-11 y US-12 · EMPLEADO solo ve sus tickets; ADMIN y AGENTE ven todos con filtros y paginación
   async findAll(filters: FilterTasksDto, user: AuthenticatedUser) {
     let query = this.prisma.orm.public.Ticket.select(
-      'id',               
+      'id',
       'code',
-      'title',            
+      'title',
       'status',
-      'priority',         'channel',
-      'contactInfo',      'creatorId',
-      'assigneeId',       
+      'priority',
+      'channel',
+      'contactInfo',
+      'creatorId',
+      'assigneeId',
       'categoryId',
-      'firstResponseAt',  
+      'firstResponseAt',
       'resolvedAt',
-      'closedAt',         
+      'closedAt',
       'rating',
-      'createdAt',        
+      'createdAt',
       'updatedAt',
     ).where((f) => f.deletedAt.isNull());
 
@@ -185,21 +198,52 @@ export class TasksService {
       query = query.where((f) => f.categoryId.eq(filters.categoryId!));
     }
 
-    return query.orderBy((f) => f.createdAt.desc());
+    const rawResult = await query.orderBy((f) => f.createdAt.desc());
+    
+    const allFiltered = await this.toArray<Record<string, unknown>>(
+      query.orderBy((f) => f.createdAt.desc()),
+    );
+
+    const page = filters.page ?? 1;
+    const limit = filters.limit ?? 10;
+    const total = allFiltered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const offset = (page - 1) * limit;
+    const data = allFiltered.slice(offset, offset + limit);
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages,
+      },
+    };
   }
+
 
   // review: US-11 y US-12 · Consulta detalle verificando propiedad (Ownership) para EMPLEADO
   async findOne(id: string, user: AuthenticatedUser) {
     const ticket = await this.prisma.orm.public.Ticket.select(
-      'id',           'code',
-      'title',        'description',
-      'status',       'priority',
-      'channel',      'contactInfo',
-      'creatorId',    'assigneeId',
-      'categoryId',   'firstResponseAt',
-      'resolvedAt',   'closedAt',
-      'rating',       'ratingComment',
-      'ratedAt',      'createdAt',
+      'id',
+      'code',
+      'title',
+      'description',
+      'status',
+      'priority',
+      'channel',
+      'contactInfo',
+      'creatorId',
+      'assigneeId',
+      'categoryId',
+      'firstResponseAt',
+      'resolvedAt',
+      'closedAt',
+      'rating',
+      'ratingComment',
+      'ratedAt',
+      'createdAt',
       'updatedAt',
     )
       .where((f) => f.id.eq(id))
@@ -221,6 +265,7 @@ export class TasksService {
       comments,
     };
   }
+
 
   // review: US-14 · Asignar ticket exclusivamente a un usuario activo con rol AGENTE
   async assign(id: string, dto: AssignTaskDto, actor: AuthenticatedUser) {
