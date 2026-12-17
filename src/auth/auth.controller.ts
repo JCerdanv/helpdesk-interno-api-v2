@@ -7,7 +7,7 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
-import { Public } from '@nestjs/authentication';
+import { Public } from '../common/decorators/public.decorator.js';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,

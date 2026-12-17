@@ -1,12 +1,16 @@
+// test/users.auth.e2e-spec.ts
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { AuthenticationModule, TokenService } from '@nestjs/authentication';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import * as bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { AuthModule } from '../src/auth/auth.module.js';
+import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../src/common/guards/roles.guard.js';
+import { createSpanishValidationException } from '../src/common/validation.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createSpanishValidationException } from '../src/common/validation.js';
 import { UsersModule } from '../src/users/users.module.js';
 
 type TestUser = {
@@ -17,6 +21,7 @@ type TestUser = {
   password: string;
   role: 'ADMIN' | 'AGENTE' | 'EMPLEADO';
   isActive: boolean;
+  tokenVersion: number;
   deletedAt: Date | null;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -60,6 +65,7 @@ function createPrismaMock(users: TestUser[]) {
               )
             : null;
         },
+        
         async all() {
           const role = filters
             .map((filter) => getStringField(filter, 'role'))
@@ -75,9 +81,19 @@ function createPrismaMock(users: TestUser[]) {
               ),
             );
         },
+        async *[Symbol.asyncIterator]() {
+          const items = await query.all();
+          for (const item of items) {
+            yield item;
+          }
+        },
       };
       return query;
     }),
+
+    where: vi.fn(() => ({
+      update: vi.fn().mockResolvedValue({}),
+    })),
   };
 
   return { orm: { public: { User: userModel } } };
@@ -85,7 +101,7 @@ function createPrismaMock(users: TestUser[]) {
 
 describe('Users authorization (e2e)', () => {
   let app: INestApplication;
-  let tokenService: TokenService;
+  let jwtService: JwtService;
   let users: TestUser[];
 
   beforeEach(async () => {
@@ -100,6 +116,7 @@ describe('Users authorization (e2e)', () => {
         password,
         role: 'ADMIN',
         isActive: true,
+        tokenVersion: 1,
         deletedAt: null,
         lastLoginAt: null,
         createdAt: now,
@@ -113,6 +130,7 @@ describe('Users authorization (e2e)', () => {
         password,
         role: 'AGENTE',
         isActive: true,
+        tokenVersion: 1,
         deletedAt: null,
         lastLoginAt: null,
         createdAt: now,
@@ -126,6 +144,7 @@ describe('Users authorization (e2e)', () => {
         password,
         role: 'EMPLEADO',
         isActive: true,
+        tokenVersion: 1,
         deletedAt: null,
         lastLoginAt: null,
         createdAt: now,
@@ -135,17 +154,18 @@ describe('Users authorization (e2e)', () => {
 
     const moduleRef = await Test.createTestingModule({
       imports: [
-        AuthenticationModule.forRoot({
-          accessToken: {
-            key: 'integration-test-secret-of-at-least-32-bytes',
-            issuer: 'test-helpdesk',
-            audience: 'test-helpdesk',
-          },
-          refreshToken: false,
+        JwtModule.register({
+          global: true,
+          secret: 'integration-test-secret-of-at-least-32-bytes',
+          signOptions: { expiresIn: '1h' },
         }),
         PrismaModule,
         AuthModule,
         UsersModule,
+      ],
+      providers: [
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
       ],
     })
       .overrideProvider(PrismaService)
@@ -163,7 +183,7 @@ describe('Users authorization (e2e)', () => {
         exceptionFactory: createSpanishValidationException,
       }),
     );
-    tokenService = moduleRef.get(TokenService);
+    jwtService = moduleRef.get(JwtService);
     await app.init();
   });
 
@@ -176,7 +196,7 @@ describe('Users authorization (e2e)', () => {
       .post('/api/auth/login')
       .send({ ecorreo, password: 'ClaveSegura123' })
       .expect(200);
-    return (response.body as { accessToken: string }).accessToken;
+    return (response.body as { access_token: string }).access_token;
   }
 
   it('requires authentication, filters the public projection, and enforces roles', async () => {
@@ -216,12 +236,15 @@ describe('Users authorization (e2e)', () => {
     );
   });
 
-  it('issues a short-lived access token without embedding a stale role claim', async () => {
-    const issued = await tokenService.issue('employee-id', {
-      method: 'password',
+  it('signs a valid JWT payload with sub, role and tokenVersion', async () => {
+    const token = await jwtService.signAsync({
+      sub: 'employee-id',
+      ecorreo: 'empleado.ana@helpdesk.local',
+      role: 'EMPLEADO',
+      tokenVersion: 1,
     });
 
-    expect(issued).toHaveProperty('accessToken');
-    expect(issued).not.toHaveProperty('refreshToken');
+    expect(typeof token).toBe('string');
+    expect(token.split('.')).toHaveLength(3);
   });
 });

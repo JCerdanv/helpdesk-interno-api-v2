@@ -32,14 +32,6 @@ export class TasksService {
   private readonly notificationsService: NotificationsService,
 ) {}
 
-  // review: Helper de tipado para resolver colecciones SELECT de Prisma ORM 8 RC como arreglos estándar
-  private async toArray<T>(query: unknown): Promise<T[]> {
-    return (await (query as Promise<T[]>));
-  }
-
-
-
-
 
   // review: Registra cada evento crítico en ticket_histories para trazabilidad y reporte CSV
   private async logHistory(params: {
@@ -216,11 +208,7 @@ export class TasksService {
       query = query.where((f) => f.categoryId.eq(filters.categoryId!));
     }
 
-
-    
-    const allFiltered = await this.toArray<Record<string, unknown>>(
-      query.orderBy((f) => f.createdAt.desc()),
-    );
+    const allFiltered = await query.orderBy((f) => f.createdAt.desc()).all();
 
     const page = filters.page ?? 1;
     const limit = filters.limit ?? 10;
@@ -568,16 +556,15 @@ export class TasksService {
 
   // review: US-17 · Métricas agregadas del Help Desk resueltas por PostgreSQL (GROUP BY, incluye categorías con 0 tickets)
   async getMetrics() {
-    const categories = await this.toArray<{
-      id: string;
-      name: string;
-      slug: string;
-      color: string | null;
-    }>(
-      this.prisma.orm.public.Category.select('id', 'name', 'slug', 'color')
-        .where((f) => f.deletedAt.isNull())
-        .orderBy((f) => f.name.asc()),
-    );
+    const categories = await this.prisma.orm.public.Category.select(
+      'id',
+      'name',
+      'slug',
+      'color',
+    )
+      .where((f) => f.deletedAt.isNull())
+      .orderBy((f) => f.name.asc())
+      .all();
 
     const { Client } = await import('pg');
     const pgClient = new Client({ connectionString: process.env['DATABASE_URL'] });
@@ -677,46 +664,34 @@ export class TasksService {
 
   // review: Valor agregado · Exportación CSV diaria de productividad del personal en Latin-1 para Excel
   async exportProductivityCsv(): Promise<StreamableFile> {
-   const agents = await this.toArray<{
-     id: string;
-     name: string;
-     ecorreo: string;
-     role: string;
-    }>(
-      this.prisma.orm.public.User.select('id', 'name', 'ecorreo', 'role')
+    const agents = await this.prisma.orm.public.User.select(
+      'id',
+      'name',
+      'ecorreo',
+      'role',
+    )
       .where((f) => f.deletedAt.isNull())
-      .where((f) => f.role.eq('AGENTE')),
-    );
+      .where((f) => f.role.eq('AGENTE'))
+      .all();
 
-   const tickets = await this.toArray<{
-     id: string;
-     assigneeId: string | null;
-     status: string;
-     rating: number | null;
-     createdAt: Date;
-     firstResponseAt: Date | null;
-     resolvedAt: Date | null;
-   }>(
-     this.prisma.orm.public.Ticket.select(
-       'id',
-       'assigneeId',
-       'status',
-       'rating',
-       'createdAt',
-       'firstResponseAt',
-       'resolvedAt',
-    ).where((f) => f.deletedAt.isNull()),
-  );
+    const tickets = await this.prisma.orm.public.Ticket.select(
+      'id',
+      'assigneeId',
+      'status',
+      'rating',
+      'createdAt',
+      'firstResponseAt',
+      'resolvedAt',
+    )
+      .where((f) => f.deletedAt.isNull())
+      .all();
 
-     const histories = await this.toArray<{
-       id: string;
-       actorId: string;
-     }>(
-      this.prisma.orm.public.TicketHistory.select('id', 'actorId').where((f) =>
-        f.id.isNotNull(),
-      ),
-    );
-
+    const histories = await this.prisma.orm.public.TicketHistory.select(
+      'id',
+      'actorId',
+    )
+      .where((f) => f.id.isNotNull())
+      .all();
 
     const headers = [
       'Agente',
