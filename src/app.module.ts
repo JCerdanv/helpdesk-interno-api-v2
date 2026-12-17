@@ -1,47 +1,39 @@
+// src/app.module.ts
+
 import { Module } from '@nestjs/common';
-import { AuthenticationModule } from '@nestjs/authentication';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CategoriesModule } from './categories/categories.module.js';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
+import { RolesGuard } from './common/guards/roles.guard.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
-import { UsersModule } from './users/users.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
-import { CategoriesModule } from './categories/categories.module.js';
-
-type JwtLifetime = `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w'}`;
-
-function isJwtLifetime(value: string): value is JwtLifetime {
-  return /^\d+(?:ms|s|m|h|d|w)$/.test(value);
-}
-
-function getJwtLifetime(): JwtLifetime {
-  const lifetime = process.env['JWT_EXPIRES_IN'] ?? '8h';
-
-  if (!isJwtLifetime(lifetime)) {
-    throw new Error(
-      'JWT_EXPIRES_IN debe tener formato válido, por ejemplo 8h.',
-    );
-  }
-
-  return lifetime;
-}
+import { UsersModule } from './users/users.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
 @Module({
   imports: [
-    AuthenticationModule.forRootAsync({
-      useFactory: () => ({
-        accessToken: {
-          key: process.env['JWT_SECRET'] ?? '',
-          issuer: 'proyecto-scrum',
-          audience: 'proyecto-scrum',
-          ttl: getJwtLifetime(),
-        },
-        refreshToken: false,
-      }),
+    // review: JwtModule global unificado con las variables de entorno del .env
+    JwtModule.registerAsync({
+      global: true,
+      useFactory: () => {
+        const secret = process.env['JWT_SECRET'];
+        if (!secret) {
+          throw new Error('La variable de entorno JWT_SECRET es obligatoria.');
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: (process.env['JWT_EXPIRES_IN'] ?? '8h') as never,
+          },
+        };
+      },
     }),
     ObserveModule.forRoot({
       appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
@@ -56,6 +48,11 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     CategoriesModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    // review: Protección JWT y de Roles aplicada de forma uniforme en toda la API
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
 })
 export class AppModule {}

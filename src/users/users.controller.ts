@@ -1,61 +1,43 @@
+// src/users/users.controller.ts
+import { Controller, Get, Query } from '@nestjs/common';
 import {
-  BadRequestException,
-  Controller,
-  ForbiddenException,
-  Get,
-  Query,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { CurrentUser } from '@nestjs/authentication';
-import {
-  ApiBadRequestResponse,
   ApiBearerAuth,
-  ApiForbiddenResponse,
-  ApiOkResponse,
   ApiOperation,
   ApiQuery,
+  ApiResponse,
   ApiTags,
-  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import type { AuthenticatedUser } from '../auth/authenticated-user.js';
-import { USER_ROLES, ListUsersQueryDto } from './dto/list-users-query.dto.js';
+import { Roles } from '../common/decorators/roles.decorator.js';
+import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
 import { UsersService } from './users.service.js';
 
 @ApiTags('Usuarios')
-@ApiBearerAuth('bearer')
+@ApiBearerAuth('access-token')
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
+  // review: Listado de usuarios protegido por RolesGuard global (US-07)
   @Get()
-  @ApiOperation({ summary: 'Listar usuarios (solo ADMIN y AGENTE)' })
-  @ApiQuery({ name: 'role', required: false, enum: USER_ROLES })
-  @ApiOkResponse({ description: 'Lista de usuarios sin datos de contraseña.' })
-  @ApiUnauthorizedResponse({ description: 'Se requiere un token JWT válido.' })
-  @ApiForbiddenResponse({
-    description: 'Solo ADMIN y AGENTE pueden listar usuarios.',
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary: 'Listar usuarios (Solo ADMIN y AGENTE)',
+    description:
+      'Permite al personal interno listar usuarios y filtrarlos opcionalmente por rol.',
   })
-  @ApiBadRequestResponse({ description: 'El filtro de rol no es válido.' })
-  async findAll(
-    @CurrentUser() user: AuthenticatedUser | null,
-    @Query() query: ListUsersQueryDto,
-  ) {
-    if (!user) {
-      throw new UnauthorizedException(
-        'Debes iniciar sesión para listar usuarios.',
-      );
-    }
-
-    if (user.role !== 'ADMIN' && user.role !== 'AGENTE') {
-      throw new ForbiddenException(
-        'Solo ADMIN y AGENTE pueden listar usuarios.',
-      );
-    }
-
-    if (query.role && !USER_ROLES.includes(query.role)) {
-      throw new BadRequestException('El filtro de rol no es válido.');
-    }
-
+  @ApiQuery({
+    name: 'role',
+    required: false,
+    enum: ['ADMIN', 'AGENTE', 'EMPLEADO'],
+    description: 'Filtrar listado por rol',
+  })
+  @ApiResponse({ status: 200, description: 'Listado de usuarios obtenido.' })
+  @ApiResponse({ status: 401, description: 'No autenticado.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Prohibido: solo ADMIN o AGENTE.',
+  })
+  findAll(@Query() query: ListUsersQueryDto) {
     return this.usersService.findAll(query.role);
   }
 }

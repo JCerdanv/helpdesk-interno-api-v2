@@ -85,9 +85,13 @@ model Category {
 }
 
 // review: Entidad central de tickets con canal omnicanal, SLA timestamps, calificación CSAT y Soft/Hard Delete seguro
+// cambiado: id              String         @id @onCreate(uuid())
+// cambiado: code            String         @unique
+// agregado: ticketNumber    Int            @unique @default(autoincrement()) @map("ticket_number")
 model Ticket {
-  id              String             @id @onCreate(uuid())
-  code            String             @unique
+  id              String         @id @onCreate(uuid())
+  ticketNumber    Int            @unique @default(autoincrement()) @map("ticket_number")
+  code            String         @unique
   title           String
   description     String
   status          TicketStatus       @default(ABIERTO)

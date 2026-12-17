@@ -727,6 +727,13 @@
                   "plane": "domain"
                 }
               },
+              "ticketNumber": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "title": {
                 "nullable": false,
                 "type": {
@@ -898,6 +905,9 @@
                 },
                 "status": {
                   "column": "status"
+                },
+                "ticketNumber": {
+                  "column": "ticket_number"
                 },
                 "title": {
                   "column": "title"
@@ -1999,6 +2009,15 @@
                     "plane": "storage"
                   }
                 },
+                "ticket_number": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "expression": "autoincrement()",
+                    "kind": "function"
+                  },
+                  "nullable": false
+                },
                 "title": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -2150,6 +2169,11 @@
                 {
                   "columns": [
                     "code"
+                  ]
+                },
+                {
+                  "columns": [
+                    "ticket_number"
                   ]
                 }
               ]
@@ -2357,7 +2381,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "7b3a883f48985404372b6a23f2543a2f76ab0acf65fecb52690d57a192a5a6f7"
+    "storageHash": "a1c1502d8459cc9be4900c6e11b2ee4fb86f9b2a12efefbbf5d9b752671598ac"
   },
   "execution": {
     "executionHash": "a5c92dc8a322c108045b001a1a042ec0652f6f0a2a44899b1bb3f1903eac877f",
