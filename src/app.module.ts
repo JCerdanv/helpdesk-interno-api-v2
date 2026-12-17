@@ -8,6 +8,7 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { UsersModule } from './users/users.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
+import { CategoriesModule } from './categories/categories.module.js';
 
 type JwtLifetime = `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w'}`;
 
@@ -52,9 +53,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     NotificationsModule,
     UsersModule,
     TasksModule,
+    CategoriesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
 export class AppModule {}
-
