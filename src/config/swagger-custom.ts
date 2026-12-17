@@ -1,5 +1,5 @@
 // src/config/swagger-custom.ts
-// review: Script inyectado en Swagger UI para auto-captura de JWT, selector rápido de cuentas por rol, contador de expiración y copia rápida de UUID de tickets
+// review: Script inyectado en Swagger UI para auto-captura de JWT, resolución de perfil/rol desde /auth/profile, selector rápido de cuentas y copia rápida de UUID
 
 export const swaggerCustomJsStr = `
   window.addEventListener('load', function() {
@@ -24,16 +24,35 @@ export const swaggerCustomJsStr = `
       }
     }
 
-    // review: Guarda el JWT en la bóveda local indexado por userId (sub)
-    function saveSessionToVault(token) {
+    // review: Guarda el JWT en la bóveda local indexado por userId (sub) y enriquece con perfil si el JWT solo trae sub
+    async function saveSessionToVault(token, origFetchFn) {
       try {
         const payload = JSON.parse(atob(token.split('.')[1]));
         if (!payload?.sub) return;
         const vault = getSessionsVault();
+        const existing = vault[payload.sub] || {};
+
+        let email = payload.email || payload.ecorreo || existing.email || '';
+        let role = payload.role || existing.role || '';
+
+        if ((!email || !role) && origFetchFn) {
+          try {
+            const profileRes = await origFetchFn('/api/auth/profile', {
+              headers: { Authorization: 'Bearer ' + token }
+            });
+            if (profileRes.ok) {
+              const pJson = await profileRes.json();
+              const pData = pJson?.data || pJson;
+              email = pData?.ecorreo || pData?.email || email;
+              role = pData?.role || role;
+            }
+          } catch (e) {}
+        }
+
         vault[payload.sub] = {
           userId: payload.sub,
-          email: payload.email || payload.ecorreo || 'Usuario',
-          role: payload.role || '',
+          email: email || 'Usuario',
+          role: role || '',
           exp: payload.exp || null,
           token: token,
         };
@@ -74,7 +93,7 @@ export const swaggerCustomJsStr = `
     try {
       const authData = JSON.parse(localStorage.getItem('authorized') || 'null');
       const initialToken = authData?.bearer?.value;
-      if (initialToken) saveSessionToVault(initialToken);
+      if (initialToken) saveSessionToVault(initialToken, origFetch);
     } catch (e) {}
 
     window.fetch = async function(...args) {
@@ -91,7 +110,7 @@ export const swaggerCustomJsStr = `
           if (url.includes('/auth/login')) {
             const token = data?.access_token || data?.accessToken;
             if (token) {
-              saveSessionToVault(token);
+              await saveSessionToVault(token, origFetch);
               switchActiveSession(token);
             }
           } else if (url.includes('/tasks') && method === 'POST' && activeUserId && data?.id) {
@@ -224,6 +243,7 @@ export const swaggerCustomJsStr = `
 
     let isExpiring = false;
     let lastVaultSignature = '';
+    let resolvingSub = '';
 
     setInterval(() => {
       try {
@@ -231,7 +251,10 @@ export const swaggerCustomJsStr = `
         const vault = getSessionsVault();
         const vaultUsers = Object.values(vault);
 
-        const newSignature = vaultUsers.map((u) => u.userId).join(',') + '|' + (currentUserId || '');
+        const newSignature =
+          vaultUsers.map((u) => u.userId + ':' + u.role + ':' + u.email).join(',') +
+          '|' +
+          (currentUserId || '');
         if (newSignature !== lastVaultSignature) {
           lastVaultSignature = newSignature;
           if (vaultUsers.length > 0) {
@@ -291,10 +314,19 @@ export const swaggerCustomJsStr = `
               return;
             }
 
-            logoutBtn.style.display = 'block';
-            filterSwaggerByRole(payload.role || null);
+            const sessionInfo = (payload.sub && vault[payload.sub]) || {};
+            const effectiveRole = payload.role || sessionInfo.role || null;
+            const userEmail = payload.email || payload.ecorreo || sessionInfo.email || 'Autenticado';
 
-            const userEmail = payload.email || payload.ecorreo || 'Autenticado';
+            if (!effectiveRole && payload.sub && resolvingSub !== payload.sub) {
+              resolvingSub = payload.sub;
+              saveSessionToVault(token, origFetch).finally(() => {
+                resolvingSub = '';
+              });
+            }
+
+            logoutBtn.style.display = 'block';
+            filterSwaggerByRole(effectiveRole);
 
             if (remaining !== null && remaining <= 180) {
               const mins = String(Math.floor(remaining / 60)).padStart(2, '0');
@@ -302,14 +334,14 @@ export const swaggerCustomJsStr = `
               badge.style.background = '#d97706';
               badge.style.color = '#ffffff';
               badge.style.border = '1px solid #b45309';
-              badge.innerText = '⏳ ' + userEmail + ' (' + (payload.role || '') + ') • Expira en ' + mins + ':' + secs;
+              badge.innerText = '⏳ ' + userEmail + ' (' + (effectiveRole || '') + ') • Expira en ' + mins + ':' + secs;
               return;
             }
 
             badge.style.background = '#15803d';
             badge.style.color = '#ffffff';
             badge.style.border = '1px solid #166534';
-            badge.innerText = '🟢 ' + userEmail + ' (' + (payload.role || '') + ')';
+            badge.innerText = '🟢 ' + userEmail + ' (' + (effectiveRole || '') + ')';
             return;
           }
         }
