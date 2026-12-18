@@ -1,6 +1,7 @@
+// src/auth/auth.service.spec.ts
 import { ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { TokenService } from '@nestjs/authentication';
+import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthService } from './auth.service.js';
@@ -17,15 +18,18 @@ describe('AuthService', () => {
   let service: AuthService;
   let findUser: ReturnType<typeof vi.fn>;
   let createUser: ReturnType<typeof vi.fn>;
+  let updateUser: ReturnType<typeof vi.fn>;
   let whereUser: ReturnType<typeof vi.fn>;
-  let issueToken: ReturnType<typeof vi.fn>;
-  let userModel: { select: ReturnType<typeof vi.fn> };
+  let signAsync: ReturnType<typeof vi.fn>;
+  let userModel: {
+    select: ReturnType<typeof vi.fn>;
+    where: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(async () => {
     findUser = vi.fn().mockResolvedValue(null);
-    issueToken = vi
-      .fn()
-      .mockResolvedValue({ accessToken: 'signed-token', expiresIn: 28800 });
+    updateUser = vi.fn().mockResolvedValue({});
+    signAsync = vi.fn().mockResolvedValue('signed-jwt-token');
     createUser = vi.fn().mockImplementation(async (data: CreatedUserInput) => ({
       id: 'user-id',
       name: data.name,
@@ -36,12 +40,16 @@ describe('AuthService', () => {
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     }));
-    whereUser = vi.fn().mockReturnValue({ first: findUser });
+    whereUser = vi.fn().mockReturnValue({
+      first: findUser,
+      update: updateUser,
+    });
     userModel = {
       select: vi.fn().mockReturnValue({
         where: whereUser,
         create: createUser,
       }),
+      where: whereUser,
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -52,8 +60,8 @@ describe('AuthService', () => {
           useValue: { orm: { public: { User: userModel } } },
         },
         {
-          provide: TokenService,
-          useValue: { issue: issueToken },
+          provide: JwtService,
+          useValue: { signAsync },
         },
       ],
     }).compile();
@@ -125,8 +133,12 @@ describe('AuthService', () => {
     const password = await bcrypt.hash('ClaveSegura123', 10);
     findUser.mockResolvedValue({
       id: 'admin-id',
+      name: 'Roberto Admin',
+      ecorreo: 'admin@helpdesk.local',
+      role: 'ADMIN',
       password,
       isActive: true,
+      tokenVersion: 1,
       deletedAt: null,
     });
 
@@ -135,9 +147,20 @@ describe('AuthService', () => {
         ecorreo: 'ADMIN@HELPDESK.LOCAL',
         password: 'ClaveSegura123',
       }),
-    ).resolves.toEqual({ accessToken: 'signed-token', expiresIn: 28800 });
-    expect(issueToken).toHaveBeenCalledWith('admin-id', {
-      method: 'password',
+    ).resolves.toEqual({
+      access_token: 'signed-jwt-token',
+      user: {
+        id: 'admin-id',
+        name: 'Roberto Admin',
+        ecorreo: 'admin@helpdesk.local',
+        role: 'ADMIN',
+      },
+    });
+    expect(signAsync).toHaveBeenCalledWith({
+      sub: 'admin-id',
+      ecorreo: 'admin@helpdesk.local',
+      role: 'ADMIN',
+      tokenVersion: 1,
     });
   });
 
@@ -150,6 +173,6 @@ describe('AuthService', () => {
     ).rejects.toThrow(
       'El correo electrónico o la contraseña no son correctos.',
     );
-    expect(issueToken).not.toHaveBeenCalled();
+    expect(signAsync).not.toHaveBeenCalled();
   });
 });

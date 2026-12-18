@@ -1,117 +1,124 @@
+// src/categories/categories.controller.ts
+
 import {
   Body,
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
-  Req,
-  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from '../common/decorators/current-user.decorator.js';
+import { Roles } from '../common/decorators/roles.decorator.js';
 import { CategoriesService } from './categories.service.js';
 import { CreateCategoryDto } from './dto/create-category.dto.js';
 import { UpdateCategoryDto } from './dto/update-category.dto.js';
-import { Roles } from '../auth/roles.decorator.js';
-import { RolesGuard } from '../auth/guards/roles.guard.js';
 
-@ApiTags('Categories')
-@ApiBearerAuth()
+@ApiTags('Categorías')
+@ApiBearerAuth('access-token')
 @Controller('categories')
 export class CategoriesController {
   constructor(private readonly categoriesService: CategoriesService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar categorías' })
+  @ApiOperation({
+    summary: 'Listar categorías activas',
+    description:
+      'Disponible para cualquier usuario autenticado (ADMIN, AGENTE, EMPLEADO) para poblar formularios y filtros.',
+  })
   @ApiResponse({
     status: 200,
-    description: 'Listado de categorías obtenido correctamente.',
+    description: 'Catálogo de categorías activas ordenadas alfabéticamente.',
   })
-  @ApiResponse({ status: 401, description: 'No autenticado.' })
   findAll() {
     return this.categoriesService.findAll();
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Consultar categoría por ID' })
-  @ApiResponse({ status: 200, description: 'Categoría encontrada.' })
-  @ApiResponse({ status: 401, description: 'No autenticado.' })
-  @ApiResponse({
-    status: 404,
-    description: 'La categoría no existe o fue eliminada.',
+  @ApiOperation({
+    summary: 'Obtener detalle de una categoría por ID',
   })
+  @ApiParam({ name: 'id', description: 'ID de la categoría' })
+  @ApiResponse({ status: 200, description: 'Categoría encontrada.' })
+  @ApiResponse({ status: 404, description: 'Categoría no encontrada.' })
   findOne(@Param('id') id: string) {
     return this.categoriesService.findOne(id);
   }
 
   @Post()
-  @UseGuards(RolesGuard)
-  @Roles('ADMIN', 'AGENTE')
-  @ApiOperation({ summary: 'Crear categoría' })
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary: 'Crear una nueva categoría (Solo ADMIN)',
+    description:
+      'Permite a un administrador agregar categorías al catálogo de incidencias.',
+  })
   @ApiResponse({ status: 201, description: 'Categoría creada correctamente.' })
-  @ApiResponse({ status: 400, description: 'Datos de entrada inválidos.' })
-  @ApiResponse({ status: 401, description: 'No autenticado.' })
   @ApiResponse({
     status: 403,
-    description: 'No tienes permisos para administrar categorías.',
+    description: 'Prohibido: solo un ADMIN puede gestionar categorías.',
   })
   @ApiResponse({
     status: 409,
     description: 'Ya existe una categoría con ese nombre o slug.',
   })
-  create(@Body() dto: CreateCategoryDto) {
-    return this.categoriesService.create(dto);
+  create(@Body() input: CreateCategoryDto) {
+    return this.categoriesService.create(input);
   }
 
   @Patch(':id')
-  @UseGuards(RolesGuard)
-  @Roles('ADMIN', 'AGENTE')
-  @ApiOperation({ summary: 'Actualizar categoría' })
-  @ApiResponse({ status: 201, description: 'Categoría creada correctamente.' })
-  @ApiResponse({ status: 400, description: 'Datos de entrada inválidos.' })
-  @ApiResponse({ status: 401, description: 'No autenticado.' })
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary: 'Actualizar una categoría (Solo ADMIN)',
+  })
+  @ApiParam({ name: 'id', description: 'ID de la categoría' })
+  @ApiResponse({
+    status: 200,
+    description: 'Categoría actualizada correctamente.',
+  })
   @ApiResponse({
     status: 403,
-    description: 'No tienes permisos para administrar categorías.',
+    description: 'Prohibido: solo un ADMIN puede gestionar categorías.',
   })
-  @ApiResponse({
-    status: 409,
-    description: 'Ya existe una categoría con ese nombre o slug.',
-  })
-  update(@Param('id') id: string, @Body() dto: UpdateCategoryDto) {
-    return this.categoriesService.update(id, dto);
+  @ApiResponse({ status: 404, description: 'Categoría no encontrada.' })
+  update(@Param('id') id: string, @Body() input: UpdateCategoryDto) {
+    return this.categoriesService.update(id, input);
   }
 
   @Delete(':id')
-  @UseGuards(RolesGuard)
-  @Roles('ADMIN', 'AGENTE')
-  @ApiOperation({ summary: 'Eliminar categoría' })
-  @ApiResponse({ status: 200, description: 'Categoría eliminada lógicamente.' })
-  @ApiResponse({ status: 401, description: 'No autenticado.' })
+  @Roles('ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Desactivar categoría (Soft Delete - Solo ADMIN)',
+    description:
+      'Realiza una baja lógica (isActive=false, deletedAt=now) para preservar la integridad histórica de los tickets asociados.',
+  })
+  @ApiParam({ name: 'id', description: 'ID de la categoría' })
+  @ApiResponse({
+    status: 200,
+    description: 'Categoría desactivada correctamente.',
+  })
   @ApiResponse({
     status: 403,
-    description: 'No tienes permisos para administrar categorías.',
+    description: 'Prohibido: solo un ADMIN puede gestionar categorías.',
   })
-  @ApiResponse({
-    status: 404,
-    description: 'La categoría no existe o fue eliminada.',
-  })
-  @ApiResponse({
-    status: 409,
-    description:
-      'No se puede eliminar una categoría que tiene tickets asociados.',
-  })
+  @ApiResponse({ status: 404, description: 'Categoría no encontrada.' })
   remove(
     @Param('id') id: string,
-    @Req() request: Request & { user: { id: string } },
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.categoriesService.remove(id, request.user.id);
+    return this.categoriesService.remove(id, user.id);
   }
 }

@@ -1,10 +1,12 @@
+// src/auth/auth.service.ts
+
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { TokenService } from '@nestjs/authentication';
+import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -25,7 +27,7 @@ function isUniqueConstraintViolation(error: unknown): boolean {
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly tokenService: TokenService,
+    private readonly jwtService: JwtService,
   ) {}
 
   async register(input: RegisterDto) {
@@ -82,33 +84,59 @@ export class AuthService {
   }
 
   async login(input: LoginDto) {
-  const ecorreo = input.ecorreo.trim().toLowerCase();
+    const ecorreo = input.ecorreo.trim().toLowerCase();
 
-  const user = await this.prisma.orm.public.User.select(
-    'id',
-    'password',
-    'isActive',
-    'deletedAt',
-  )
-    .where({ ecorreo })
-    .first();
+    const user = await this.prisma.orm.public.User.select(
+      'id',
+      'name',
+      'ecorreo',
+      'role',
+      'password',
+      'isActive',
+      'tokenVersion',
+      'deletedAt',
+    )
+      .where({ ecorreo })
+      .first();
 
-  const passwordMatches = await bcrypt.compare(
-    input.password,
-    user?.password ?? DUMMY_PASSWORD_HASH,
-  );
-
-  if (
-    !user ||
-    !passwordMatches ||
-    !user.isActive ||
-    user.deletedAt !== null
-  ) {
-    throw new UnauthorizedException(
-      'El correo electrónico o la contraseña no son correctos.',
+    const passwordMatches = await bcrypt.compare(
+      input.password,
+      user?.password ?? DUMMY_PASSWORD_HASH,
     );
-  }
 
-  return this.tokenService.issue(user.id, { method: 'password' });
+    if (
+      !user ||
+      !passwordMatches ||
+      !user.isActive ||
+      user.deletedAt !== null
+    ) {
+      throw new UnauthorizedException(
+        'El correo electrónico o la contraseña no son correctos.',
+      );
+    }
+
+    // review: Registra marca temporal de último acceso
+    await this.prisma.orm.public.User.where({ id: user.id }).update({
+      lastLoginAt: new Date(),
+    });
+
+    const payload = {
+      sub: user.id,
+      ecorreo: user.ecorreo,
+      role: user.role,
+      tokenVersion: user.tokenVersion,
+    };
+
+    const access_token = await this.jwtService.signAsync(payload);
+
+    return {
+      access_token,
+      user: {
+        id: user.id,
+        name: user.name,
+        ecorreo: user.ecorreo,
+        role: user.role,
+      },
+    };
   }
 }

@@ -1,6 +1,7 @@
 // src/tasks/tasks.service.ts
 
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,   ForbiddenException,   Injectable,   Logger,
   NotFoundException,   StreamableFile,
@@ -30,30 +31,6 @@ export class TasksService {
   private readonly prisma: PrismaService,
   private readonly notificationsService: NotificationsService,
 ) {}
-
-  // review: Helper de tipado para resolver colecciones SELECT de Prisma ORM 8 RC como arreglos estándar
-  private async toArray<T>(query: unknown): Promise<T[]> {
-    return (await (query as Promise<T[]>));
-  }
-
-
-  // review: Genera código correlativo humano único tomando el máximo actual (evita colisiones tickets_code_key)
-  private async generateNextCode(): Promise<string> {
-    const latest = await this.prisma.orm.public.Ticket.select('code')
-      .orderBy((f) => f.code.desc())
-      .first();
-
-    let nextNumber = 1;
-    if (latest?.code) {
-      const match = latest.code.match(/(\d+)$/);
-      if (match) {
-        nextNumber = Number(match[1]) + 1;
-      }
-    }
-
-    return `TCK-${String(nextNumber).padStart(4, '0')}`;
-  }
-
 
 
   // review: Registra cada evento crítico en ticket_histories para trazabilidad y reporte CSV
@@ -101,7 +78,7 @@ export class TasksService {
     return Buffer.from(rows.join('\r\n'), 'latin1');
   }
 
-  // review: US-10 · Reportar una nueva incidencia (creatorId tomado exclusivamente del JWT)
+  // review: US-10 · Reportar una nueva incidencia (creatorId tomado exclusivamente del JWT y código atómico TCK-XXXX)
   async create(dto: CreateTaskDto, user: AuthenticatedUser) {
     const category = await this.prisma.orm.public.Category.select(
       'id',
@@ -116,24 +93,9 @@ export class TasksService {
       throw new BadRequestException('La categoría seleccionada no existe o está inactiva.');
     }
 
-    const code = await this.generateNextCode();
-
-    const created = await this.prisma.orm.public.Ticket.select(
-      'id',             
-      'code',
-      'title',          
-      'description',
-      'status',         
-      'priority',
-      'channel',        
-      'contactInfo',
-      'creatorId',      
-      'assigneeId',
-      'categoryId',     
-      'createdAt',
-      'updatedAt',
-    ).create({
-      code,
+    // review: Inserta primero usando la secuencia atómica ticket_number de PostgreSQL para evitar colisiones
+    const inserted = await this.prisma.orm.public.Ticket.select('id', 'ticketNumber').create({
+      code: `TMP-${randomUUID().slice(0, 8)}`,
       title: dto.title.trim(),
       description: dto.description.trim(),
       status: 'ABIERTO',
@@ -145,12 +107,41 @@ export class TasksService {
       categoryId: dto.categoryId,
     });
 
+    const code = `TCK-${String(inserted.ticketNumber).padStart(4, '0')}`;
+
+    const created = await this.prisma.orm.public.Ticket.select(
+      'id',
+      'ticketNumber',
+      'code',
+      'title',
+      'description',
+      'status',
+      'priority',
+      'channel',
+      'contactInfo',
+      'creatorId',
+      'assigneeId',
+      'categoryId',
+      'createdAt',
+      'updatedAt',
+    )
+      .where({ id: inserted.id })
+      .update({ code });
+
+    if (!created) {
+      throw new NotFoundException('No se pudo asignar el código correlativo al ticket.');
+    }
+
     await this.logHistory({
       ticketId: created.id,
       actorId: user.id,
       action: 'TICKET_CREATED',
       newValue: 'ABIERTO',
-      metadata: { actorRole: user.role, channel: created.channel },
+      metadata: {
+        actorRole: user.role,
+        channel: created.channel,
+        ticketNumber: created.ticketNumber,
+      },
     });
 
     return {
@@ -158,6 +149,25 @@ export class TasksService {
       ticket: created,
     };
   }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  
 
  
   // review: US-11 y US-12 · Consulta detalle verificando propiedad (Ownership) para EMPLEADO
@@ -198,11 +208,7 @@ export class TasksService {
       query = query.where((f) => f.categoryId.eq(filters.categoryId!));
     }
 
-    const rawResult = await query.orderBy((f) => f.createdAt.desc());
-    
-    const allFiltered = await this.toArray<Record<string, unknown>>(
-      query.orderBy((f) => f.createdAt.desc()),
-    );
+    const allFiltered = await query.orderBy((f) => f.createdAt.desc()).all();
 
     const page = filters.page ?? 1;
     const limit = filters.limit ?? 10;
@@ -545,41 +551,71 @@ export class TasksService {
     };
   }
 
-  // review: US-17 · Métricas agregadas del Help Desk (incluye categorías con 0 tickets)   
+
+
+
+  // review: US-17 · Métricas agregadas del Help Desk resueltas por PostgreSQL (GROUP BY, incluye categorías con 0 tickets)
   async getMetrics() {
-    const categories = await this.toArray<{
-    id: string;
-    name: string;
-    slug: string;
-    color: string | null;
-    }>(
-    this.prisma.orm.public.Category.select('id', 'name', 'slug', 'color')
-      .where((f) => f.deletedAt.isNull())
-      .orderBy((f) => f.name.asc()),
-    );
-
-    const tickets = await this.toArray<{
-      id: string;
-      status: string;
-      priority: string;
-      channel: string;
-      categoryId: string;
-      rating: number | null;
-      createdAt: Date;
-      resolvedAt: Date | null;
-    }>(
-      this.prisma.orm.public.Ticket.select(
+    const categories = await this.prisma.orm.public.Category.select(
       'id',
-      'status',
-      'priority',
-      'channel',
-      'categoryId',
-      'rating',
-      'createdAt',
-      'resolvedAt',
-    ).where((f) => f.deletedAt.isNull()),
-  );
+      'name',
+      'slug',
+      'color',
+    )
+      .where((f) => f.deletedAt.isNull())
+      .orderBy((f) => f.name.asc())
+      .all();
 
+    const { Client } = await import('pg');
+    const pgClient = new Client({ connectionString: process.env['DATABASE_URL'] });
+    await pgClient.connect();
+
+    let statusRows: Array<{ status: string; total: number }> = [];
+    let priorityRows: Array<{ priority: string; total: number }> = [];
+    let categoryRows: Array<{ categoryId: string; total: number }> = [];
+    let summaryRow = {
+      total_tickets: 0,
+      avg_resolution_hours: 0,
+      average_rating: 0,
+      rated_tickets_count: 0,
+    };
+
+    try {
+      const [statusRes, priorityRes, categoryRes, summaryRes] = await Promise.all([
+        pgClient.query<{ status: string; total: number }>(
+          'SELECT status, COUNT(*)::int AS total FROM tickets WHERE "deletedAt" IS NULL GROUP BY status',
+        ),
+        pgClient.query<{ priority: string; total: number }>(
+          'SELECT priority, COUNT(*)::int AS total FROM tickets WHERE "deletedAt" IS NULL GROUP BY priority',
+        ),
+        pgClient.query<{ categoryId: string; total: number }>(
+          'SELECT "categoryId", COUNT(*)::int AS total FROM tickets WHERE "deletedAt" IS NULL GROUP BY "categoryId"',
+        ),
+        pgClient.query<{
+          total_tickets: number;
+          avg_resolution_hours: number;
+          average_rating: number;
+          rated_tickets_count: number;
+        }>(
+          `SELECT
+            COUNT(*)::int AS total_tickets,
+            COALESCE(ROUND((AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600))::numeric, 2), 0)::float AS avg_resolution_hours,
+            COALESCE(ROUND(AVG(rating)::numeric, 2), 0)::float AS average_rating,
+            COUNT(rating)::int AS rated_tickets_count
+          FROM tickets
+          WHERE "deletedAt" IS NULL`,
+        ),
+      ]);
+
+      statusRows = statusRes.rows;
+      priorityRows = priorityRes.rows;
+      categoryRows = categoryRes.rows;
+      if (summaryRes.rows[0]) {
+        summaryRow = summaryRes.rows[0];
+      }
+    } finally {
+      await pgClient.end();
+    }
 
     const byStatus: Record<TicketStatusDto, number> = {
       ABIERTO: 0,
@@ -587,6 +623,9 @@ export class TasksService {
       RESUELTO: 0,
       CERRADO: 0,
     };
+    for (const row of statusRows) {
+      byStatus[row.status as TicketStatusDto] = Number(row.total);
+    }
 
     const byPriority: Record<string, number> = {
       BAJA: 0,
@@ -594,111 +633,65 @@ export class TasksService {
       ALTA: 0,
       URGENTE: 0,
     };
-
-    const byCategoryMap = new Map<string, number>();
-    let totalTickets = 0;
-    let totalResolutionMs = 0;
-    let resolvedCount = 0;
-    let ratingSum = 0;
-    let ratingCount = 0;
-
-    for (const t of tickets) {
-      totalTickets++;
-      byStatus[t.status as TicketStatusDto] =
-        (byStatus[t.status as TicketStatusDto] ?? 0) + 1;
-      byPriority[t.priority] = (byPriority[t.priority] ?? 0) + 1;
-      byCategoryMap.set(t.categoryId, (byCategoryMap.get(t.categoryId) ?? 0) + 1);
-
-      if (t.resolvedAt) {
-        totalResolutionMs +=
-          new Date(t.resolvedAt).getTime() - new Date(t.createdAt).getTime();
-        resolvedCount++;
-      }
-      if (typeof t.rating === 'number') {
-        ratingSum += t.rating;
-        ratingCount++;
-      }
+    for (const row of priorityRows) {
+      byPriority[row.priority] = Number(row.total);
     }
 
-    const byCategory: Array<{
-      categoryId: string;
-      name: string;
-      slug: string;
-      color: string | null;
-      count: number;
-    }> = [];
+    const byCategoryMap = new Map<string, number>(
+      categoryRows.map((row) => [row.categoryId, Number(row.total)]),
+    );
 
-    for (const cat of categories) {
-      byCategory.push({
-        categoryId: cat.id,
-        name: cat.name,
-        slug: cat.slug,
-        color: cat.color,
-        count: byCategoryMap.get(cat.id) ?? 0,
-      });
-    }
-
-    const avgResolutionHours =
-      resolvedCount > 0
-        ? Number((totalResolutionMs / resolvedCount / 3_600_000).toFixed(2))
-        : 0;
-
-    const averageRating =
-      ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(2)) : 0;
+    const byCategory = categories.map((cat) => ({
+      categoryId: cat.id,
+      name: cat.name,
+      slug: cat.slug,
+      color: cat.color,
+      count: byCategoryMap.get(cat.id) ?? 0,
+    }));
 
     return {
-      totalTickets,
+      totalTickets: Number(summaryRow.total_tickets),
       byStatus,
       byPriority,
       byCategory,
-      avgResolutionHours,
-      averageRating,
-      ratedTicketsCount: ratingCount,
+      avgResolutionHours: Number(summaryRow.avg_resolution_hours),
+      averageRating: Number(summaryRow.average_rating),
+      ratedTicketsCount: Number(summaryRow.rated_tickets_count),
     };
   }
 
+
+
   // review: Valor agregado · Exportación CSV diaria de productividad del personal en Latin-1 para Excel
   async exportProductivityCsv(): Promise<StreamableFile> {
-   const agents = await this.toArray<{
-     id: string;
-     name: string;
-     ecorreo: string;
-     role: string;
-    }>(
-      this.prisma.orm.public.User.select('id', 'name', 'ecorreo', 'role')
+    const agents = await this.prisma.orm.public.User.select(
+      'id',
+      'name',
+      'ecorreo',
+      'role',
+    )
       .where((f) => f.deletedAt.isNull())
-      .where((f) => f.role.eq('AGENTE')),
-    );
+      .where((f) => f.role.eq('AGENTE'))
+      .all();
 
-   const tickets = await this.toArray<{
-     id: string;
-     assigneeId: string | null;
-     status: string;
-     rating: number | null;
-     createdAt: Date;
-     firstResponseAt: Date | null;
-     resolvedAt: Date | null;
-   }>(
-     this.prisma.orm.public.Ticket.select(
-       'id',
-       'assigneeId',
-       'status',
-       'rating',
-       'createdAt',
-       'firstResponseAt',
-       'resolvedAt',
-    ).where((f) => f.deletedAt.isNull()),
-  );
+    const tickets = await this.prisma.orm.public.Ticket.select(
+      'id',
+      'assigneeId',
+      'status',
+      'rating',
+      'createdAt',
+      'firstResponseAt',
+      'resolvedAt',
+    )
+      .where((f) => f.deletedAt.isNull())
+      .all();
 
-     const histories = await this.toArray<{
-       id: string;
-       actorId: string;
-     }>(
-      this.prisma.orm.public.TicketHistory.select('id', 'actorId').where((f) =>
-        f.id.isNotNull(),
-      ),
-    );
-
+    const histories = await this.prisma.orm.public.TicketHistory.select(
+      'id',
+      'actorId',
+    )
+      .where((f) => f.id.isNotNull())
+      .all();
 
     const headers = [
       'Agente',

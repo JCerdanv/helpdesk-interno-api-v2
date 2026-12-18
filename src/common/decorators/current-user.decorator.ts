@@ -5,8 +5,10 @@ import type { AppRole } from './roles.decorator.js';
 
 export interface AuthenticatedUser {
   id: string;
+  name: string;
   ecorreo: string;
-  role: AppRole;
+  phone: string | null;
+  role: 'ADMIN' | 'AGENTE' | 'EMPLEADO';
   tokenVersion: number;
 }
 

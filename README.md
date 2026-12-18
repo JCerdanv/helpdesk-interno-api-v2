@@ -18,7 +18,7 @@ API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreS
 
 * **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript
 * **Base de Datos & ORM:** PostgreSQL 15+ · Prisma ORM 8 (`@prisma/orm-postgres`)
-* **Seguridad & Validación:** JWT (`@nestjs/jwt`) · `bcryptjs` · `class-validator` · `Joi`
+* **Seguridad & Validación:** JWT (`@nestjs/jwt`) · `bcryptjs` · `class-validator`
 * **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT y filtro dinámico por rol
 * **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes) y `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`)
 
@@ -26,7 +26,7 @@ API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreS
 
 ## Modelo de Datos y Diagrama Entidad-Relación (DER)
 
-El diseño implementa **6 tablas normalizadas** y **5 enums** de negocio con soporte para **UUID v4**, códigos humanos (`TCK-0001`), **Soft Delete** (`deletedAt`, `deletedById`, `isActive`), **Hard Delete** controlado por integridad referencial, tiempos de **SLA**, calificación **CSAT (1–5)** y bitácora forense (`ticket_histories`).
+El diseño implementa **6 tablas normalizadas** y **5 enums** de negocio con soporte para **UUID v4**, secuencia atómica (`ticket_number`), códigos humanos (`TCK-0001`), **Soft Delete** (`deletedAt`, `deletedById`, `isActive`), **Hard Delete** controlado por integridad referencial, tiempos de **SLA**, calificación **CSAT (1–5)** y bitácora forense (`ticket_histories`).
 
 > **Archivo fuente DBML:** `docs/database/helpdesk-schema.dbml`
 
@@ -73,6 +73,7 @@ erDiagram
 
     tickets {
         uuid id PK
+        int ticket_number UK "Autoincremental atomico"
         varchar code UK "TCK-0001"
         varchar title
         text description
@@ -166,19 +167,21 @@ erDiagram
 
 ## Credenciales de Prueba (Seed)
 
-El script `src/prisma/seed.ts` pobla usuarios activos para los 3 roles, un usuario dado de baja con Soft Delete, categorías activas/archivadas y tickets en todos los estados (`TCK-0001` a `TCK-0004`).
+El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **7 categorías** (incluyendo `Telefonía IP` con `0` tickets) y **26 tickets** variados (`TCK-0001` a `TCK-0026`).
 
 * **Contraseña común:** `Password123!`
 * **Campo de inicio de sesión:** `ecorreo`
 
 | Rol | Correo (`ecorreo`) | Nombre | Estado |
 | :--- | :--- | :--- | :--- |
-| **`ADMIN`** | `admin@helpdesk.local` | Roberto Trinidad | Activo |
+| **`ADMIN`** | `admin@helpdesk.local` | Roberto Admin | Activo |
 | **`AGENTE`** | `agente.sofia@helpdesk.local` | Sofía Vargas | Activo |
-| **`AGENTE`** | `agente.carlos@helpdesk.local` | Carlos Mendoza | Activo |
+| **`AGENTE`** | `agente.mateo@helpdesk.local` | Mateo Rojas | Activo |
 | **`EMPLEADO`** | `empleado.ana@helpdesk.local` | Ana Torres | Activo |
-| **`EMPLEADO`** | `empleado.luis@helpdesk.local` | Luis Paredes | Activo |
-| `EMPLEADO` | `baja@helpdesk.local` | Ex Colaborador | Soft Deleted (`isActive: false`) |
+| **`EMPLEADO`** | `empleado.luis@helpdesk.local` | Luis Mendoza | Activo |
+| **`EMPLEADO`** | `empleado.carla@helpdesk.local` | Carla Paredes | Activo |
+| **`EMPLEADO`** | `empleado.diego@helpdesk.local` | Diego Quispe | Activo |
+| `EMPLEADO` | `baja@helpdesk.local` | Ex Colaborador (Baja) | Soft Deleted (`isActive: false`) |
 
 ---
 
@@ -197,7 +200,7 @@ Para registrar un empleado, envía `POST /api/auth/register` con `name`, `ecorre
 
 La respuesta confirma la creación y contiene los datos públicos de la cuenta; nunca incluye la contraseña. Si el correo ya está registrado o los datos no son válidos, la API responde con un error en español.
 
-Para iniciar sesión, envía `POST /api/auth/login` con `ecorreo` y `password`; la respuesta incluye un JWT de acceso. El listado se consulta con `GET /api/users` y acepta el filtro opcional `role`, por ejemplo `GET /api/users?role=AGENTE`. Solo los roles `ADMIN` y `AGENTE` pueden acceder al listado.
+Para iniciar sesión, envía `POST /api/auth/login` con `ecorreo` y `password`; la respuesta incluye un JWT de acceso (`access_token`). El listado se consulta con `GET /api/users` y acepta el filtro opcional `role`, por ejemplo `GET /api/users?role=AGENTE`. Solo los roles `ADMIN` y `AGENTE` pueden acceder al listado.
 
 El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La creación de cuentas con roles internos (`ADMIN` o `AGENTE`) es responsabilidad exclusiva de un `ADMIN`; un empleado no puede asignarse esos roles.
 
@@ -209,15 +212,15 @@ El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La cre
 
 | Recurso / Acción | `EMPLEADO` | `AGENTE` | `ADMIN` |
 | :--- | :---: | :---: | :---: |
-| **Usuarios y Roles** (`GET /users`, gestión de perfiles) | Solo su perfil; no puede listar ni asignarse roles internos | Puede listar usuarios y consultar su perfil | Puede listar y gestionar usuarios; único rol autorizado para crear cuentas internas |
-| **Catálogo de Categorías** (`GET /categories`) | Lectura (activas) | Lectura (activas) | CRUD completo + Soft/Hard Delete |
+| **Usuarios y Roles** (`GET /users`, perfil) | Solo su perfil; no puede listar | Puede listar usuarios y consultar su perfil | Puede listar usuarios y consultar su perfil |
+| **Catálogo de Categorías** (`GET /categories`) | Lectura (activas) | Lectura (activas) | CRUD completo + Soft Delete |
 | **Crear Ticket** (`POST /tasks`) | Sí (`creatorId` = JWT) | Sí | Sí |
 | **Listar / Ver Tickets** (`GET /tasks`, `GET /tasks/:id`) | Solo tickets propios | Todos los tickets | Todos los tickets |
 | **Asignar Agente** (`PATCH /tasks/:id/assign`) | No | Autoasignarse / reasignar | Asignar a cualquier `AGENTE` |
-| **Cambiar Estado** (`PATCH /tasks/:id/status`) | Confirmar `CERRADO` | `EN_PROCESO` -> `RESUELTO` | Todas las transiciones válidas |
+| **Cambiar Estado** (`PATCH /tasks/:id/status`) | Confirmar `CERRADO` o reabrir desde `RESUELTO` | `EN_PROCESO` -> `RESUELTO` | Todas las transiciones válidas |
 | **Comentarios** (`POST/GET /tasks/:id/comments`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) | Todos + notas internas |
 | **Calificación CSAT** (`PATCH /tasks/:id/rate`) | Solo en tickets propios (`RESUELTO`/`CERRADO`) | No | No |
-| **Métricas y Exportación CSV** (`GET /tasks/metrics`) | No | Consulta de métricas | Métricas + Exportación CSV diaria |
+| **Métricas y Exportación CSV** (`GET /tasks/metrics`) | No | Consulta de métricas y exportación CSV | Consulta de métricas y exportación CSV |
 
 ### Máquina de Estados del Ticket (`TicketStatus`)
 
@@ -225,6 +228,52 @@ El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La cre
 ABIERTO ──► EN_PROCESO ──► RESUELTO ──► CERRADO (Estado final, no reabrible)
                 ▲             │
                 └─────────────┘ (Reapertura controlada si persiste la incidencia)
+```
+
+---
+
+## Canal de Notificaciones Elegido (US-18)
+
+Para los avisos automáticos de asignación, cambio de estado (**US-19**) y nuevos comentarios (**US-20**), el equipo eligió la combinación de **Bandeja Persistente en PostgreSQL + Correo Electrónico vía Nodemailer (SMTP)**:
+
+* **Motivo de elección:** Permite entrega asíncrona por correo electrónico sin exigir que el empleado tenga una sesión WebSocket abierta en tiempo real, complementada con persistencia en la tabla `notifications` (`GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/:id/read`).
+
+* **Desacoplamiento y resiliencia:** `NotificationsService` reside en su propio módulo global (`src/notifications/`) inyectado por dependencias en `TasksService` y ejecuta el envío SMTP dentro de bloques `try/catch`; si las credenciales SMTP no están configuradas o el servidor de correo tarda, la operación principal del ticket nunca falla ni se revierte.
+
+---
+
+## Estructura de Respuesta de Métricas (`GET /api/tasks/metrics` - US-17)
+
+La agrupación por estado, prioridad y categoría se resuelve directamente en PostgreSQL mediante consultas agregadas (`GROUP BY`). Las categorías sin tickets registrados aparecen con `count: 0` para preservar la consistencia visual en gráficos del frontend:
+
+```json
+{
+  "totalTickets": 26,
+  "byStatus": {
+    "ABIERTO": 6,
+    "EN_PROCESO": 7,
+    "RESUELTO": 6,
+    "CERRADO": 7
+  },
+  "byPriority": {
+    "BAJA": 5,
+    "MEDIA": 8,
+    "ALTA": 8,
+    "URGENTE": 5
+  },
+  "byCategory": [
+    {
+      "categoryId": "uuid",
+      "name": "Telefonía IP",
+      "slug": "telefonia-ip",
+      "color": "#64748B",
+      "count": 0
+    }
+  ],
+  "avgResolutionHours": 1.1,
+  "averageRating": 4.71,
+  "ratedTicketsCount": 7
+}
 ```
 
 ---

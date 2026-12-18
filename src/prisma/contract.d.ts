@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'7b3a883f48985404372b6a23f2543a2f76ab0acf65fecb52690d57a192a5a6f7'>;
+  StorageHashBase<'a1c1502d8459cc9be4900c6e11b2ee4fb86f9b2a12efefbbf5d9b752671598ac'>;
 export type ExecutionHash =
   ExecutionHashBase<'a5c92dc8a322c108045b001a1a042ec0652f6f0a2a44899b1bb3f1903eac877f'>;
 export type ProfileHash =
@@ -425,6 +425,7 @@ export namespace Models {
     ratingComment: FieldOutputTypes['public']['Ticket']['ratingComment'];
     resolvedAt: FieldOutputTypes['public']['Ticket']['resolvedAt'];
     status: FieldOutputTypes['public']['Ticket']['status'];
+    ticketNumber: FieldOutputTypes['public']['Ticket']['ticketNumber'];
     title: FieldOutputTypes['public']['Ticket']['title'];
     updatedAt: FieldOutputTypes['public']['Ticket']['updatedAt'];
     assignee: public_User | null;
@@ -1074,6 +1075,16 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly ticket_number: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'function';
+                    readonly expression: 'autoincrement()';
+                  };
+                  readonly many: false;
+                };
                 readonly title: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1089,7 +1100,10 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [{ readonly columns: readonly ['code'] }];
+              uniques: readonly [
+                { readonly columns: readonly ['code'] },
+                { readonly columns: readonly ['ticket_number'] },
+              ];
               indexes: readonly [
                 {
                   readonly name: 'tickets_assigneeId_idx_fd12ae38';
@@ -1717,6 +1731,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly ticketNumber: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
               readonly title: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1818,6 +1836,7 @@ type ContractBase = Omit<
                 readonly ratingComment: { readonly column: 'ratingComment' };
                 readonly resolvedAt: { readonly column: 'resolvedAt' };
                 readonly status: { readonly column: 'status' };
+                readonly ticketNumber: { readonly column: 'ticket_number' };
                 readonly title: { readonly column: 'title' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };

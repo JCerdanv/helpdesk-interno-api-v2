@@ -1,12 +1,12 @@
+// src/auth/auth.module.ts
+
 import { Module } from '@nestjs/common';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
-import { JwtAuthProvider } from './jwt-auth.provider.js';
-import { RolesGuard } from './guards/roles.guard.js';
 
+// review: JwtAuthGuard y RolesGuard ahora son globales en AppModule
 @Module({
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthProvider, RolesGuard],
-  exports: [RolesGuard],
+  providers: [AuthService],
 })
 export class AuthModule {}
