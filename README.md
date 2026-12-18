@@ -228,8 +228,32 @@ El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La cre
 ABIERTO ──► EN_PROCESO ──► RESUELTO ──► CERRADO (Estado final, no reabrible)
                 ▲             │
                 └─────────────┘ (Reapertura controlada si persiste la incidencia)
+
 ```
 
+### Flujograma del Negocio de Atención y Ciclo de Vida (`TicketStatus`)
+
+```mermaid
+flowchart TD
+    A([Inicio: Incidencia reportada<br/>WEB / WhatsApp / Teléfono / Correo]) --> B[POST /api/tasks<br/>Estado: ABIERTO · assigneeId: null<br/>Código correlativo TCK-XXXX]
+    B --> C[Bandeja de Soporte<br/>GET /api/tasks?status=ABIERTO]
+    C --> D{¿Asignación de Agente?<br/>PATCH /api/tasks/:id/assign}
+    D -->|Validar rol AGENTE activo| E[Estado: EN_PROCESO<br/>Notificación al Agente]
+    E --> F[Gestión y Diagnóstico<br/>POST /api/tasks/:id/comments]
+    F --> G{¿Tipo de comentario?}
+    G -->|isInternal: true| H[Nota técnica interna<br/>Solo visible ADMIN / AGENTE]
+    G -->|isInternal: false| I[Respuesta al Empleado<br/>Registra firstResponseAt SLA<br/>Notificación al Empleado]
+    H --> F
+    I --> J{¿Incidencia solucionada?<br/>PATCH /api/tasks/:id/status}
+    J -->|No| F
+    J -->|Sí: RESUELTO| K[Estado: RESUELTO<br/>Registra resolvedAt SLA<br/>Notificación al Empleado]
+    K --> L{Validación del Empleado<br/>PATCH /api/tasks/:id/status}
+    L -->|Falla persiste: Reabrir| E
+    L -->|Confirma solución: CERRADO| M[Estado: CERRADO<br/>Registra closedAt · Inmutable]
+    M --> N[Encuesta CSAT 1-5 estrellas<br/>PATCH /api/tasks/:id/rate]
+    N --> O([Fin: Alimenta Métricas SQL<br/>y Reporte CSV de Productividad])
+```
+```
 ---
 
 ## Canal de Notificaciones Elegido (US-18)
