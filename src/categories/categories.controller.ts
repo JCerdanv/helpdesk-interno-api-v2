@@ -115,10 +115,7 @@ export class CategoriesController {
     description: 'Prohibido: solo un ADMIN puede gestionar categorías.',
   })
   @ApiResponse({ status: 404, description: 'Categoría no encontrada.' })
-  remove(
-    @Param('id') id: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.categoriesService.remove(id, user.id);
   }
 }
