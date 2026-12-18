@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   Injectable,
   NestInterceptor,
+  StreamableFile,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
@@ -15,8 +16,14 @@ const SENSITIVE_KEYS = new Set(['password', 'tokenVersion']);
 function stripSensitiveFields(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripSensitiveFields);
-  }
-  if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
+  }  
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    !(value instanceof Date) &&
+    !(value instanceof StreamableFile) &&
+    !Buffer.isBuffer(value)
+  ) {
     const cleanObj: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       if (!SENSITIVE_KEYS.has(key)) {

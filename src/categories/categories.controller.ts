@@ -28,14 +28,14 @@ import { CreateCategoryDto } from './dto/create-category.dto.js';
 import { UpdateCategoryDto } from './dto/update-category.dto.js';
 
 @ApiTags('Categorías')
-@ApiBearerAuth('access-token')
+@ApiBearerAuth('bearer')
 @Controller('categories')
 export class CategoriesController {
   constructor(private readonly categoriesService: CategoriesService) {}
 
   @Get()
   @ApiOperation({
-    summary: 'Listar categorías activas',
+    summary: '[AUTENTICADO] Listar categorías activas',
     description:
       'Disponible para cualquier usuario autenticado (ADMIN, AGENTE, EMPLEADO) para poblar formularios y filtros.',
   })
@@ -49,7 +49,7 @@ export class CategoriesController {
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Obtener detalle de una categoría por ID',
+    summary: '[AUTENTICADO] Obtener detalle de una categoría por ID',
   })
   @ApiParam({ name: 'id', description: 'ID de la categoría' })
   @ApiResponse({ status: 200, description: 'Categoría encontrada.' })
@@ -61,7 +61,7 @@ export class CategoriesController {
   @Post()
   @Roles('ADMIN')
   @ApiOperation({
-    summary: 'Crear una nueva categoría (Solo ADMIN)',
+    summary: '[ADMIN] Crear una nueva categoría',
     description:
       'Permite a un administrador agregar categorías al catálogo de incidencias.',
   })
@@ -81,7 +81,7 @@ export class CategoriesController {
   @Patch(':id')
   @Roles('ADMIN')
   @ApiOperation({
-    summary: 'Actualizar una categoría (Solo ADMIN)',
+    summary: '[ADMIN] Actualizar una categoría',
   })
   @ApiParam({ name: 'id', description: 'ID de la categoría' })
   @ApiResponse({
@@ -101,7 +101,7 @@ export class CategoriesController {
   @Roles('ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Desactivar categoría (Soft Delete - Solo ADMIN)',
+    summary: '[ADMIN] Desactivar categoría (Soft Delete)',
     description:
       'Realiza una baja lógica (isActive=false, deletedAt=now) para preservar la integridad histórica de los tickets asociados.',
   })

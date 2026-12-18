@@ -1,4 +1,5 @@
 // src/users/users.controller.ts
+
 import { Controller, Get, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -12,7 +13,7 @@ import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
 import { UsersService } from './users.service.js';
 
 @ApiTags('Usuarios')
-@ApiBearerAuth('access-token')
+@ApiBearerAuth('bearer')
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
@@ -21,7 +22,7 @@ export class UsersController {
   @Get()
   @Roles('ADMIN', 'AGENTE')
   @ApiOperation({
-    summary: 'Listar usuarios (Solo ADMIN y AGENTE)',
+    summary: '[ADMIN, AGENTE] Listar usuarios',
     description:
       'Permite al personal interno listar usuarios y filtrarlos opcionalmente por rol.',
   })

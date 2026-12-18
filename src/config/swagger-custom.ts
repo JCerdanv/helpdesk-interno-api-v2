@@ -1,274 +1,533 @@
 // src/config/swagger-custom.ts
-// review: Script inyectado en Swagger UI para auto-captura de JWT, resolución de perfil/rol desde /auth/profile, selector rápido de cuentas y copia rápida de UUID
+// review: Script personalizado para Swagger UI: bóveda multi-sesión JWT por rol, filtro dinámico de endpoints y mejoras visuales UX
 
 export const swaggerCustomJsStr = `
-  window.addEventListener('load', function() {
-    const VAULT_KEY = 'helpdesk_swagger_sessions_vault';
+(function () {
+  const VAULT_KEY = 'helpdesk_swagger_vault_v1';
+  const ACTIVE_USER_KEY = 'helpdesk_swagger_active_user_v1';
+  const TICKET_REF_KEY = 'helpdesk_active_ticket';
 
-    // review: Lee las sesiones vigentes almacenadas en localStorage y purga las expiradas
-    function getSessionsVault() {
+  function decodeJwtPayload(token) {
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return null;
+      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const json = decodeURIComponent(
+        atob(base64)
+          .split('')
+          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+          .join(''),
+      );
+      return JSON.parse(json);
+    } catch {
+      return null;
+    }
+  }
+
+  function getSessionsVault() {
+    try {
+      return JSON.parse(localStorage.getItem(VAULT_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function saveSessionsVault(vault) {
+    localStorage.setItem(VAULT_KEY, JSON.stringify(vault));
+  }
+
+  function getCurrentUserId() {
+    return localStorage.getItem(ACTIVE_USER_KEY) || '';
+  }
+
+  function setCurrentUserId(userId) {
+    if (userId) {
+      localStorage.setItem(ACTIVE_USER_KEY, userId);
+    } else {
+      localStorage.removeItem(ACTIVE_USER_KEY);
+    }
+  }
+
+  function getActiveSession() {
+    const userId = getCurrentUserId();
+    if (!userId) return null;
+    const vault = getSessionsVault();
+    return vault[userId] || null;
+  }
+
+  function applySwaggerAuth(token) {
+    if (!window.ui) return;
+    if (token) {
+      window.ui.preauthorizeApiKey('bearer', token);
+    } else {
       try {
-        const vault = JSON.parse(localStorage.getItem(VAULT_KEY) || '{}');
-        const nowSec = Math.floor(Date.now() / 1000);
-        let changed = false;
-        Object.keys(vault).forEach((uid) => {
-          if (vault[uid]?.exp && vault[uid].exp <= nowSec) {
-            delete vault[uid];
-            changed = true;
-          }
-        });
-        if (changed) localStorage.setItem(VAULT_KEY, JSON.stringify(vault));
-        return vault;
-      } catch (e) {
-        return {};
+        window.ui.authActions.logout(['bearer']);
+      } catch {}
+    }
+  }
+
+  // review: Mejora UX en Swagger UI: fija Server response (1) -> Request URL (2) -> Curl (3) -> Responses (4) y compacta cajas JSON cortas
+  function injectSwaggerUxStyles() {
+    if (!document.getElementById('custom-swagger-ux-styles')) {
+      const style = document.createElement('style');
+      style.id = 'custom-swagger-ux-styles';
+      style.textContent = [
+        '.custom-live-wrapper { display: flex !important; flex-direction: column !important; }',
+        '.custom-live-wrapper > .custom-order-server { order: 1 !important; }',
+        '.custom-live-wrapper > .custom-order-url { order: 2 !important; }',
+        '.custom-live-wrapper > .custom-order-curl { order: 3 !important; }',
+        '.custom-live-wrapper > .custom-order-other { order: 4 !important; }',
+        '.swagger-ui textarea.body-param__text, .swagger-ui .body-param textarea { min-height: 92px !important; }',
+      ].join('\\n');
+      document.head.appendChild(style);
+    }
+
+    document.querySelectorAll('table.live-responses-table').forEach((liveTable) => {
+      let wrapper = liveTable.parentElement;
+      while (wrapper && wrapper !== document.body) {
+        const directHeadings = Array.from(wrapper.children)
+          .map((c) =>
+            c.tagName === 'H4'
+              ? c.textContent?.trim()
+              : c.querySelector('h4')?.textContent?.trim(),
+          )
+          .filter(Boolean);
+
+        if (
+          directHeadings.includes('Curl') &&
+          directHeadings.includes('Server response')
+        ) {
+          break;
+        }
+        wrapper = wrapper.parentElement;
       }
-    }
 
-    // review: Guarda el JWT en la bóveda local indexado por userId (sub) y enriquece con perfil si el JWT solo trae sub
-    async function saveSessionToVault(token, origFetchFn) {
-      try {
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        if (!payload?.sub) return;
-        const vault = getSessionsVault();
-        const existing = vault[payload.sub] || {};
+      if (!wrapper || wrapper === document.body) return;
+      wrapper.classList.add('custom-live-wrapper');
 
-        let email = payload.email || payload.ecorreo || existing.email || '';
-        let role = payload.role || existing.role || '';
+      Array.from(wrapper.children).forEach((child) => {
+        const h4Text =
+          child.tagName === 'H4'
+            ? child.textContent?.trim() || ''
+            : child.querySelector('h4')?.textContent?.trim() || '';
 
-        if ((!email || !role) && origFetchFn) {
-          try {
-            const profileRes = await origFetchFn('/api/auth/profile', {
-              headers: { Authorization: 'Bearer ' + token }
-            });
-            if (profileRes.ok) {
-              const pJson = await profileRes.json();
-              const pData = pJson?.data || pJson;
-              email = pData?.ecorreo || pData?.email || email;
-              role = pData?.role || role;
-            }
-          } catch (e) {}
+        switch (true) {
+          case child === liveTable ||
+            child.contains(liveTable) ||
+            h4Text === 'Server response':
+            child.classList.add('custom-order-server');
+            break;
+          case h4Text === 'Request URL' ||
+            child.classList.contains('request-url') ||
+            Boolean(child.querySelector('.request-url')):
+            child.classList.add('custom-order-url');
+            break;
+          case h4Text === 'Curl' ||
+            child.classList.contains('curl-command') ||
+            Boolean(child.querySelector('.curl-command')):
+            child.classList.add('custom-order-curl');
+            break;
+          default:
+            child.classList.add('custom-order-other');
+            break;
         }
+      });
+    });
+  }
 
-        vault[payload.sub] = {
-          userId: payload.sub,
-          email: email || 'Usuario',
-          role: role || '',
-          exp: payload.exp || null,
-          token: token,
+  // review: Reduce la altura de la caja negra Request body cuando el JSON tiene pocas líneas
+  function compactShortRequestBodies() {
+    document
+      .querySelectorAll('textarea.body-param__text, .body-param textarea')
+      .forEach((textarea) => {
+        const updateHeight = () => {
+          const lines = (textarea.value || '').split('\\n').length;
+          const contentHeight = Math.max(88, lines * 20 + 24);
+
+          if (contentHeight < 260) {
+            textarea.style.setProperty('min-height', 'unset', 'important');
+            textarea.style.setProperty('height', contentHeight + 'px', 'important');
+          } else {
+            textarea.style.setProperty('min-height', '260px', 'important');
+            textarea.style.setProperty(
+              'height',
+              Math.min(420, contentHeight) + 'px',
+              'important',
+            );
+          }
         };
-        localStorage.setItem(VAULT_KEY, JSON.stringify(vault));
-      } catch (e) {}
-    }
 
-    // review: Cambia la sesión activa en Swagger UI sin perder las demás sesiones guardadas
-    function switchActiveSession(token) {
-      localStorage.removeItem('helpdesk_active_ticket');
-      if (!token) {
-        localStorage.removeItem('authorized');
-        if (window.ui) {
-          window.ui.authActions.logout(['bearer']);
+        updateHeight();
+
+        if (textarea.dataset.compactBound !== 'true') {
+          textarea.addEventListener('input', updateHeight);
+          textarea.dataset.compactBound = 'true';
         }
+      });
+  }
+
+  
+
+  // review: Renderiza una vista previa en tabla HTML cuando la respuesta es un CSV (ej. productividad-personal.csv) conservando el botón Download file
+  function renderCsvPreviewInSwagger() {
+    document
+      .querySelectorAll('table.live-responses-table .response-col_description')
+      .forEach((cell) => {
+        if (cell.dataset.csvRendered === 'true') return;
+        const downloadLink = Array.from(cell.querySelectorAll('a')).find(
+          (a) =>
+            a.textContent?.trim() === 'Download file' ||
+            a.href?.startsWith('blob:'),
+        );
+        if (!downloadLink) return;
+
+        fetch(downloadLink.href)
+          .then((res) => res.text())
+          .then((csvText) => {
+            const lines = csvText
+              .replace(/^\\uFEFF/, '')
+              .split(/\\r?\\n/)
+              .filter((line) => line.trim() !== '');
+            if (lines.length < 2 || !lines[0].includes(';')) return;
+
+            const wrapper = document.createElement('div');
+            wrapper.style.cssText =
+              'margin:10px 0;overflow-x:auto;border:1px solid #334155;border-radius:8px;background:#0f172a;padding:10px;';
+
+            const title = document.createElement('div');
+            title.innerText =
+              'Vista previa del reporte (' +
+              (downloadLink.download || 'productividad-personal.csv') +
+              ')';
+            title.style.cssText =
+              'color:#38bdf8;font-weight:700;font-size:12px;margin-bottom:8px;';
+            wrapper.appendChild(title);
+
+            const table = document.createElement('table');
+            table.style.cssText =
+              'width:100%;border-collapse:collapse;font-size:12px;color:#f8fafc;';
+
+            lines.forEach((line, idx) => {
+              const cells = line.split(';').map((c) => c.replace(/^"|"$/g, ''));
+              const tr = document.createElement('tr');
+              if (idx === 0) {
+                tr.style.background = '#1e293b';
+              } else if (cells.length === 2) {
+                tr.style.color = '#94a3b8';
+              }
+
+              cells.forEach((val) => {
+                const td = document.createElement(idx === 0 ? 'th' : 'td');
+                td.innerText = val;
+                td.style.cssText =
+                  'padding:6px 8px;border:1px solid #334155;text-align:' +
+                  (idx === 0 ? 'left' : isNaN(Number(val)) ? 'left' : 'right') +
+                  ';white-space:nowrap;';
+                tr.appendChild(td);
+              });
+              table.appendChild(tr);
+            });
+
+            wrapper.appendChild(table);
+            cell.insertBefore(wrapper, cell.firstChild);
+            cell.dataset.csvRendered = 'true';
+          })
+          .catch(() => {});
+      });
+  }
+
+
+
+
+  // review: Filtra visualmente los endpoints según el rol activo [ADMIN], [ADMIN, AGENTE], [EMPLEADO], [AUTENTICADO]
+  function filterSwaggerByRole(role) {
+    const sections = document.querySelectorAll('.opblock-tag-section');
+
+    sections.forEach((section) => {
+      if (role === 'ADMIN') {
+        section.style.display = '';
+        section.querySelectorAll('.opblock').forEach((op) => {
+          op.style.display = '';
+        });
         return;
       }
-      if (window.ui) window.ui.preauthorizeApiKey('bearer', token);
-      localStorage.setItem('authorized', JSON.stringify({
-        bearer: { name: 'bearer', schema: { type: 'http', scheme: 'bearer' }, value: token }
-      }));
-    }
 
-    function getCurrentUserId() {
-      try {
-        const authData = JSON.parse(localStorage.getItem('authorized') || 'null');
-        const token = authData?.bearer?.value;
-        if (!token) return null;
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        return payload?.sub || null;
-      } catch (e) {
-        return null;
-      }
-    }
+      const opblocks = section.querySelectorAll('.opblock');
+      let visibleOpsCount = 0;
 
-    // review: Intercepta respuestas HTTP en Swagger para capturar login JWT y UUID de tickets recién creados
-    const origFetch = window.fetch;
-    try {
-      const authData = JSON.parse(localStorage.getItem('authorized') || 'null');
-      const initialToken = authData?.bearer?.value;
-      if (initialToken) saveSessionToVault(initialToken, origFetch);
-    } catch (e) {}
+      opblocks.forEach((op) => {
+        const rawDesc = (
+          op.querySelector('.opblock-summary-description')?.textContent || ''
+        )
+          .trim()
+          .toUpperCase();
+        const hasAuthLock = Boolean(op.querySelector('.authorization__btn'));
 
-    window.fetch = async function(...args) {
-      const response = await origFetch.apply(this, args);
-      try {
-        const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
-        const method = (args[1]?.method || 'GET').toUpperCase();
-        if (response.status === 200 || response.status === 201) {
-          const clone = response.clone();
-          const json = await clone.json();
-          const data = json?.data || json;
-          const activeUserId = getCurrentUserId();
-
-          if (url.includes('/auth/login')) {
-            const token = data?.access_token || data?.accessToken;
-            if (token) {
-              await saveSessionToVault(token, origFetch);
-              switchActiveSession(token);
-            }
-          } else if (url.includes('/tasks') && method === 'POST' && activeUserId && data?.id) {
-            localStorage.setItem('helpdesk_active_ticket', JSON.stringify({
-              userId: activeUserId,
-              code: data.code || '',
-              id: data.id
-            }));
-          }
+        let roleTag = '';
+        if (rawDesc.startsWith('[') && rawDesc.indexOf(']') > 1) {
+          roleTag = rawDesc.substring(1, rawDesc.indexOf(']')).trim();
+        } else if (rawDesc.includes('SOLO ADMIN Y AGENTE')) {
+          roleTag = 'ADMIN, AGENTE';
+        } else if (rawDesc.includes('SOLO ADMIN')) {
+          roleTag = 'ADMIN';
         }
-      } catch (e) {}
-      return response;
-    };
 
-    // review: Barra superior flotante con selector de cuentas, estado de sesión y botón Salir
-    const container = document.createElement('div');
-    container.style.cssText = 'position:fixed;top:12px;right:20px;z-index:9999;display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-family:sans-serif;';
-    document.body.appendChild(container);
+        let hideOp = false;
+        switch (roleTag) {
+          case 'ADMIN':
+            hideOp = role !== 'ADMIN';
+            break;
+          case 'ADMIN, AGENTE':
+            hideOp = role !== 'ADMIN' && role !== 'AGENTE';
+            break;
+          case 'EMPLEADO':
+            hideOp = role !== 'EMPLEADO';
+            break;
+          case 'ADMIN, AGENTE, EMPLEADO':
+          case 'AUTENTICADO':
+            hideOp = !role;
+            break;
+          case 'PÚBLICO':
+            hideOp = false;
+            break;
+          default:
+            hideOp = !role && hasAuthLock;
+            break;
+        }
 
-    const topRow = document.createElement('div');
-    topRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
-    container.appendChild(topRow);
+        op.style.display = hideOp ? 'none' : '';
+        if (!hideOp) visibleOpsCount++;
+      });
 
-    const quickSelect = document.createElement('select');
-    quickSelect.id = 'quick-session-switcher';
-    quickSelect.title = 'Cambiar rápidamente entre ADMIN, AGENTE y EMPLEADO';
-    quickSelect.style.cssText = 'display:none;padding:5px 8px;border-radius:16px;font-size:11px;font-weight:bold;background:#0f172a;color:#f8fafc;border:1px solid #334155;cursor:pointer;outline:none;';
-    quickSelect.addEventListener('change', (e) => {
-      const selectedUserId = e.target.value;
-      if (!selectedUserId) return;
-      const vault = getSessionsVault();
-      if (vault[selectedUserId]?.token) {
-        switchActiveSession(vault[selectedUserId].token);
+      if (opblocks.length > 0) {
+        section.style.display = visibleOpsCount > 0 ? '' : 'none';
+      } else {
+        section.style.display = '';
       }
     });
-    topRow.appendChild(quickSelect);
+  }
 
-    const badge = document.createElement('div');
-    badge.id = 'jwt-session-badge';
-    badge.style.cssText = 'padding:6px 14px;border-radius:20px;font-size:12px;font-weight:bold;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;box-shadow:0 2px 8px rgba(0,0,0,0.25);transition:all 0.3s ease;';
-    badge.innerText = '🔒 Sin sesión activa';
-    topRow.appendChild(badge);
+  // Intercepta fetch para capturar access_token en /auth/login e inyectar el Bearer activo
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init = {}) {
+    const url = typeof input === 'string' ? input : input?.url || '';
+    const active = getActiveSession();
 
-    const logoutBtn = document.createElement('button');
-    logoutBtn.innerText = 'Salir';
-    logoutBtn.title = 'Cerrar sesión actual';
-    logoutBtn.style.cssText = 'display:none;padding:5px 10px;border-radius:16px;font-size:11px;font-weight:bold;background:#dc2626;color:#ffffff;border:1px solid #991b1b;cursor:pointer;';
-    logoutBtn.addEventListener('click', () => switchActiveSession(null));
-    topRow.appendChild(logoutBtn);
+    if (active && active.token && !url.includes('/auth/login') && !url.includes('/auth/register')) {
+      const headers = new Headers(init.headers || {});
+      if (!headers.has('Authorization')) {
+        headers.set('Authorization', 'Bearer ' + active.token);
+      }
+      init = { ...init, headers };
+    }
 
-    const refBadge = document.createElement('div');
-    refBadge.id = 'active-ticket-badge';
-    refBadge.style.cssText = 'display:none;padding:5px 12px;border-radius:20px;font-size:11px;font-weight:bold;background:#1e293b;color:#f8fafc;border:1px solid #475569;box-shadow:0 2px 8px rgba(0,0,0,0.25);cursor:pointer;user-select:all;transition:all 0.2s ease;';
-    refBadge.title = 'Haz clic para copiar el UUID del ticket';
-    container.appendChild(refBadge);
+    const response = await originalFetch(input, init);
+
+    if (url.includes('/auth/login') && response.ok) {
+      try {
+        const cloned = response.clone();
+        const data = await cloned.json();
+        if (data && data.access_token && data.user) {
+          const vault = getSessionsVault();
+          vault[data.user.id] = {
+            userId: data.user.id,
+            email: data.user.ecorreo,
+            name: data.user.name,
+            role: data.user.role,
+            token: data.access_token,
+          };
+          saveSessionsVault(vault);
+          setCurrentUserId(data.user.id);
+          applySwaggerAuth(data.access_token);
+        }
+      } catch {}
+    }
+
+    if (url.includes('/tasks') && response.ok) {
+      try {
+        const cloned = response.clone();
+        const data = await cloned.json();
+        const ticket = data?.ticket || (data?.id && data?.code ? data : null);
+        const userId = getCurrentUserId();
+        if (ticket && ticket.id && userId) {
+          localStorage.setItem(
+            TICKET_REF_KEY,
+            JSON.stringify({ userId, id: ticket.id, code: ticket.code }),
+          );
+        }
+      } catch {}
+    }
+
+    return response;
+  };
+
+  function mountSessionToolbar() {
+    if (document.getElementById('helpdesk-session-bar')) return;
+    const topbar = document.querySelector('.swagger-ui .topbar .topbar-wrapper');
+    if (!topbar) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'helpdesk-session-bar';
+    bar.style.cssText =
+
+
+
+
+    'display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;color:#fff;font-size:12px;';
+
+    const statusBadge = document.createElement('span');
+    statusBadge.id = 'helpdesk-session-badge';
+    statusBadge.style.cssText =
+      'padding:4px 10px;border-radius:999px;background:#1e293b;border:1px solid #334155;font-weight:600;';
+
+    const quickSelect = document.createElement('select');
+    quickSelect.id = 'helpdesk-quick-switch';
+    quickSelect.style.cssText =
+      'padding:4px 8px;border-radius:6px;background:#0f172a;color:#f8fafc;border:1px solid #475569;display:none;';
+    quickSelect.addEventListener('change', (e) => {
+      const selectedId = e.target.value;
+      if (!selectedId) return;
+      const vault = getSessionsVault();
+      if (vault[selectedId]) {
+        setCurrentUserId(selectedId);
+        applySwaggerAuth(vault[selectedId].token);
+      }
+    });
+
+    const refBadge = document.createElement('button');
+    refBadge.id = 'helpdesk-ticket-ref';
+    refBadge.type = 'button';
+    refBadge.style.cssText =
+      'display:none;padding:4px 10px;border-radius:6px;color:#e2e8f0;cursor:pointer;font-size:11px;';
+    refBadge.title = 'Clic para copiar el UUID del último ticket creado';
 
     let copiedFeedback = false;
     refBadge.addEventListener('click', () => {
-      try {
-        const ref = JSON.parse(localStorage.getItem('helpdesk_active_ticket') || 'null');
-        if (ref?.id && ref.userId === getCurrentUserId()) {
-          navigator.clipboard.writeText(ref.id);
-          copiedFeedback = true;
-          refBadge.style.background = '#0284c7';
-          refBadge.innerText = '✅ ¡UUID de ticket copiado!';
-          setTimeout(() => { copiedFeedback = false; }, 1500);
-        }
-      } catch (e) {}
+      const ref = JSON.parse(localStorage.getItem(TICKET_REF_KEY) || 'null');
+      if (ref && ref.id) {
+        navigator.clipboard?.writeText(ref.id);
+        copiedFeedback = true;
+        refBadge.innerText = 'UUID copiado: ' + ref.id;
+        setTimeout(() => {
+          copiedFeedback = false;
+        }, 1500);
+      }
     });
 
-    // review: Filtra visualmente los endpoints en Swagger según las etiquetas [ADMIN], [ADMIN, AGENTE], [EMPLEADO], [PÚBLICO]
-    function filterSwaggerByRole(role) {
-      const sections = document.querySelectorAll('.opblock-tag-section');
+    const logoutBtn = document.createElement('button');
+    logoutBtn.type = 'button';
+    logoutBtn.innerText = 'Salir';
+    logoutBtn.style.cssText =
+      'padding:4px 10px;border-radius:6px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-weight:600;';
+    logoutBtn.addEventListener('click', () => {
+      const currentId = getCurrentUserId();
+      if (currentId) {
+        const vault = getSessionsVault();
+        delete vault[currentId];
+        saveSessionsVault(vault);
+      }
+      setCurrentUserId('');
+      applySwaggerAuth('');
+    });
 
-      sections.forEach((section) => {
-        if (role === 'ADMIN') {
-          section.style.display = '';
-          section.querySelectorAll('.opblock').forEach((op) => {
-            op.style.display = '';
-          });
-          return;
-        }
+    bar.appendChild(statusBadge);
+    bar.appendChild(quickSelect);
+    bar.appendChild(refBadge);
+    bar.appendChild(logoutBtn);
+    topbar.appendChild(bar);
 
-        const opblocks = section.querySelectorAll('.opblock');
-        let visibleOpsCount = 0;
+    const uiObserver = new MutationObserver(() => {
+      injectSwaggerUxStyles();
+      compactShortRequestBodies();
+      renderCsvPreviewInSwagger();
+    });
+    uiObserver.observe(document.body, { childList: true, subtree: true });
 
-        opblocks.forEach((op) => {
-          const rawDesc = (op.querySelector('.opblock-summary-description')?.textContent || '').trim().toUpperCase();
-          const isLocked = Boolean(op.querySelector('.authorization__btn.locked'));
-
-          let roleTag = '';
-          if (rawDesc.startsWith('[') && rawDesc.indexOf(']') > 1) {
-            roleTag = rawDesc.substring(1, rawDesc.indexOf(']')).trim();
-          }
-          let hideOp = false;
-
-          switch (roleTag) {
-            case 'ADMIN':
-              hideOp = role !== 'ADMIN';
-              break;
-            case 'ADMIN, AGENTE':
-              hideOp = role !== 'ADMIN' && role !== 'AGENTE';
-              break;
-            case 'EMPLEADO':
-              hideOp = role !== 'EMPLEADO';
-              break;
-            case 'ADMIN, AGENTE, EMPLEADO':
-            case 'AUTENTICADO':
-              hideOp = !role;
-              break;
-            case 'PÚBLICO':
-              hideOp = false;
-              break;
-            default:
-              hideOp = !role && isLocked;
-              break;
-          }
-
-          op.style.display = hideOp ? 'none' : '';
-          if (!hideOp) visibleOpsCount++;
-        });
-
-        if (opblocks.length > 0) {
-          section.style.display = visibleOpsCount > 0 ? '' : 'none';
-        } else {
-          section.style.display = '';
-        }
-      });
-    }
-
-    let isExpiring = false;
     let lastVaultSignature = '';
-    let resolvingSub = '';
-
+    
     setInterval(() => {
       try {
+        const now = Date.now();
         const currentUserId = getCurrentUserId();
         const vault = getSessionsVault();
-        const vaultUsers = Object.values(vault);
+        let vaultModified = false;
 
+        // Limpia sesiones expiradas de la bóveda y calcula minutos/segundos restantes
+        Object.keys(vault).forEach((uid) => {
+          const entry = vault[uid];
+          const payload = entry?.token ? decodeJwtPayload(entry.token) : null;
+          if (!payload || (payload.exp && payload.exp * 1000 <= now)) {
+            delete vault[uid];
+            vaultModified = true;
+          } else {
+            entry._remainingSec = payload.exp
+              ? Math.max(0, Math.floor((payload.exp * 1000 - now) / 1000))
+              : null;
+          }
+        });
+
+        if (vaultModified) {
+          saveSessionsVault(vault);
+        }
+
+        const active = currentUserId ? vault[currentUserId] : null;
+        if (!active && currentUserId) {
+          setCurrentUserId('');
+          applySwaggerAuth('');
+        }
+
+        if (active) {
+          const sec = active._remainingSec;
+          const timeLabel =
+            typeof sec === 'number'
+              ? ' · ' + Math.floor(sec / 60) + 'm ' + String(sec % 60).padStart(2, '0') + 's'
+              : '';
+          statusBadge.innerText = active.email + ' (' + active.role + ')' + timeLabel;
+          statusBadge.style.background = '#065f46';
+          statusBadge.style.border = '1px solid #10b981';
+          logoutBtn.style.display = 'inline-block';
+          filterSwaggerByRole(active.role);
+        } else {
+          statusBadge.innerText = 'Sin sesión (Invitado)';
+          statusBadge.style.background = '#1e293b';
+          statusBadge.style.border = '1px solid #334155';
+          logoutBtn.style.display = 'none';
+          filterSwaggerByRole(null);
+        }
+
+        // Actualiza el desplegable de sesiones activas (actualizando minutos cada 10s o al cambiar cuentas)
+        const vaultUsers = Object.values(vault);
+        const minuteBucket = Math.floor(now / 10000);
         const newSignature =
-          vaultUsers.map((u) => u.userId + ':' + u.role + ':' + u.email).join(',') +
+          vaultUsers
+            .map((u) => u.userId + ':' + u.role + ':' + Math.floor((u._remainingSec || 0) / 60))
+            .join(',') +
           '|' +
-          (currentUserId || '');
+          (currentUserId || '') +
+          '|' +
+          minuteBucket;
+
         if (newSignature !== lastVaultSignature) {
           lastVaultSignature = newSignature;
           if (vaultUsers.length > 0) {
-            quickSelect.style.display = 'block';
+            quickSelect.style.display = 'inline-block';
             quickSelect.innerHTML = '';
-            const placeholder = document.createElement('option');
-            placeholder.value = '';
-            placeholder.text = '🔄 Cambiar cuenta...';
-            quickSelect.appendChild(placeholder);
+
+            const headerOpt = document.createElement('option');
+            headerOpt.value = '';
+            headerOpt.text = 'Sesiones activas (' + vaultUsers.length + ')';
+            headerOpt.selected = true;
+            quickSelect.appendChild(headerOpt);
+
             vaultUsers.forEach((u) => {
               const opt = document.createElement('option');
               opt.value = u.userId;
-              opt.text = u.email + ' (' + u.role + ')';
-              if (u.userId === currentUserId) opt.selected = true;
+              const mins =
+                typeof u._remainingSec === 'number'
+                  ? ' · ' + Math.ceil(u._remainingSec / 60) + 'm'
+                  : '';
+              const mark = u.userId === currentUserId ? '✓ ' : '';
+              opt.text = mark + u.email + ' (' + u.role + mins + ')';
               quickSelect.appendChild(opt);
             });
           } else {
@@ -277,82 +536,42 @@ export const swaggerCustomJsStr = `
         }
 
         if (!copiedFeedback) {
-          const ref = JSON.parse(localStorage.getItem('helpdesk_active_ticket') || 'null');
-          if (currentUserId && ref?.id && ref.userId === currentUserId) {
-            refBadge.style.display = 'block';
+          const ref = JSON.parse(localStorage.getItem(TICKET_REF_KEY) || 'null');
+          if (currentUserId && ref && ref.id && ref.userId === currentUserId) {
+            refBadge.style.display = 'inline-block';
             refBadge.style.background = '#334155';
             refBadge.style.border = '1px solid #475569';
-            const label = ref.code ? ref.code + ' • ' : '';
-            refBadge.innerText = '🎫 Ticket activo: ' + label + ref.id + ' 📋';
+            const label = ref.code ? ref.code + ' · ' : '';
+            refBadge.innerText = 'Ticket activo: ' + label + ref.id;
           } else {
             refBadge.style.display = 'none';
           }
         }
 
-        if (isExpiring) return;
+        injectSwaggerUxStyles();
+        compactShortRequestBodies();
 
-        const authData = localStorage.getItem('authorized');
-        if (authData) {
-          const parsed = JSON.parse(authData);
-          const token = parsed?.bearer?.value;
-          if (token) {
-            const payload = JSON.parse(atob(token.split('.')[1]));
-            const nowSec = Math.floor(Date.now() / 1000);
-            const remaining = payload.exp ? payload.exp - nowSec : null;
+        renderCsvPreviewInSwagger();
+        
 
-            if (remaining !== null && remaining <= 0) {
-              isExpiring = true;
-              setTimeout(() => {
-                switchActiveSession(null);
-                filterSwaggerByRole(null);
-                badge.style.background = '#b91c1c';
-                badge.style.color = '#ffffff';
-                badge.style.border = '1px solid #991b1b';
-                badge.innerText = '⛔ Sesión expirada - Cerrando...';
-                setTimeout(() => window.location.reload(), 1200);
-              }, 2000);
-              return;
-            }
+      } catch {}
+    }, 600);
+  }
 
-            const sessionInfo = (payload.sub && vault[payload.sub]) || {};
-            const effectiveRole = payload.role || sessionInfo.role || null;
-            const userEmail = payload.email || payload.ecorreo || sessionInfo.email || 'Autenticado';
+  window.addEventListener('load', () => {
+    setTimeout(() => {      
 
-            if (!effectiveRole && payload.sub && resolvingSub !== payload.sub) {
-              resolvingSub = payload.sub;
-              saveSessionToVault(token, origFetch).finally(() => {
-                resolvingSub = '';
-              });
-            }
+      mountSessionToolbar();
+      injectSwaggerUxStyles();
+      compactShortRequestBodies();
+      renderCsvPreviewInSwagger();
 
-            logoutBtn.style.display = 'block';
-            filterSwaggerByRole(effectiveRole);
+      const active = getActiveSession();
 
-            if (remaining !== null && remaining <= 180) {
-              const mins = String(Math.floor(remaining / 60)).padStart(2, '0');
-              const secs = String(remaining % 60).padStart(2, '0');
-              badge.style.background = '#d97706';
-              badge.style.color = '#ffffff';
-              badge.style.border = '1px solid #b45309';
-              badge.innerText = '⏳ ' + userEmail + ' (' + (effectiveRole || '') + ') • Expira en ' + mins + ':' + secs;
-              return;
-            }
-
-            badge.style.background = '#15803d';
-            badge.style.color = '#ffffff';
-            badge.style.border = '1px solid #166534';
-            badge.innerText = '🟢 ' + userEmail + ' (' + (effectiveRole || '') + ')';
-            return;
-          }
-        }
-
-        logoutBtn.style.display = 'none';
-        filterSwaggerByRole(null);
-        badge.style.background = '#ffffff';
-        badge.style.color = '#0f172a';
-        badge.style.border = '1px solid #cbd5e1';
-        badge.innerText = '🔒 Sin sesión activa';
-      } catch (e) {}
-    }, 1000);
+      if (active && active.token) {
+        applySwaggerAuth(active.token);
+      }
+    }, 300);
   });
+})();
 `;

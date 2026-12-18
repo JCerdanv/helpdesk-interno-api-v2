@@ -1,4 +1,5 @@
 // src/main.ts
+
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -7,6 +8,11 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { SanitizeResponseInterceptor } from './common/interceptors/sanitize-response.interceptor.js';
 import { createSpanishValidationException } from './common/validation.js';
 import { swaggerCustomJsStr } from './config/swagger-custom.js';
+import {
+  SWAGGER_API_DESCRIPTION,
+  SWAGGER_API_TITLE,
+  SWAGGER_API_VERSION,
+} from './config/swagger-docs.js';
 
 // review: Carga .env de forma nativa en Node.js (evitando import 'dotenv/config'); ignora si en producción las variables vienen del sistema
 try {
@@ -42,15 +48,9 @@ async function bootstrap() {
 
   // review: Configuración de Swagger OpenAPI con Bearer JWT y script interactivo por roles
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('Help Desk Interno API')
-    .setDescription(
-      'API REST escalable para gestión de incidencias, trazabilidad, métricas y notificaciones.\n\n' +
-        '**Credenciales Seed (Clave: `Password123!`):**\n' +
-        '- **ADMIN:** `admin@helpdesk.local`\n' +
-        '- **AGENTE:** `agente.sofia@helpdesk.local` / `agente.carlos@helpdesk.local`\n' +
-        '- **EMPLEADO:** `empleado.ana@helpdesk.local` / `empleado.luis@helpdesk.local`',
-    )
-    .setVersion('1.0.0')
+    .setTitle(SWAGGER_API_TITLE)
+    .setDescription(SWAGGER_API_DESCRIPTION)
+    .setVersion(SWAGGER_API_VERSION)
     .addBearerAuth(
       {
         type: 'http',
@@ -68,9 +68,11 @@ async function bootstrap() {
     swaggerOptions: {
       persistAuthorization: true,
       docExpansion: 'list',
+      defaultModelsExpandDepth: 0,
       filter: true,
       displayRequestDuration: true,
     },
+
   });
 
   const port = Number(process.env.PORT ?? 3000);

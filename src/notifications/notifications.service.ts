@@ -52,11 +52,6 @@ export class NotificationsService {
     }
   }
 
-  // review: Helper de tipado para resolver colecciones SELECT de Prisma ORM 8 RC
-  private async toArray<T>(query: unknown): Promise<T[]> {
-    return await (query as Promise<T[]>);
-  }
-
   // review: US-18, US-19 y US-20 · Despacha notificación en BD + correo de forma desacoplada (nunca lanza excepción)
   async dispatch(payload: DispatchNotificationPayload): Promise<void> {
     try {
@@ -119,15 +114,7 @@ export class NotificationsService {
       query = query.where((f) => f.isRead.eq(false));
     }
 
-    return this.toArray<{
-      id: string;
-      ticketId: string | null;
-      type: NotificationEventType;
-      title: string;
-      message: string;
-      isRead: boolean;
-      createdAt: Date;
-    }>(query.orderBy((f) => f.createdAt.desc()));
+    return query.orderBy((f) => f.createdAt.desc()).all();
   }
 
   // review: Devuelve el total de notificaciones sin leer para badges en frontend o Swagger
