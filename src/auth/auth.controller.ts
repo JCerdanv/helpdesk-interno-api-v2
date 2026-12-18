@@ -55,15 +55,10 @@ export class AuthController {
   }
 
   @Get('profile')
-<<<<<<< HEAD
   @ApiBearerAuth()
   @ApiOperation({ summary: '[AUTENTICADO] Obtener el perfil del usuario autenticado',
   
    })
-=======
-  @ApiBearerAuth('bearer')
-  @ApiOperation({ summary: 'Obtener el perfil del usuario autenticado' })
->>>>>>> origin/main
   @ApiOkResponse({ description: 'Perfil obtenido correctamente.' })
   @ApiUnauthorizedResponse({
     description: 'Token inválido o no proporcionado.',
