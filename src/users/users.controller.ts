@@ -12,7 +12,7 @@ import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
 import { UsersService } from './users.service.js';
 
 @ApiTags('Usuarios')
-@ApiBearerAuth('access-token')
+@ApiBearerAuth('bearer')
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}

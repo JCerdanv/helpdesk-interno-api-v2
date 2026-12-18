@@ -55,7 +55,7 @@ export class AuthController {
   }
 
   @Get('profile')
-  @ApiBearerAuth()
+  @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'Obtener el perfil del usuario autenticado' })
   @ApiOkResponse({ description: 'Perfil obtenido correctamente.' })
   @ApiUnauthorizedResponse({
