@@ -65,8 +65,12 @@ export class TasksService {
     }
 
   // review: Escapa celdas CSV que contengan punto y coma, comillas o saltos de línea
+  // const str = String(value ?? '');
   private escapeCsvCell(value: string | number | null | undefined): string {
-    const str = String(value ?? '');
+    
+    const str = String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
     if (str.includes(';') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
       return `"${str.replace(/"/g, '""')}"`;
     }
@@ -74,8 +78,9 @@ export class TasksService {
   }
 
   // review: Convierte las filas CSV a Buffer Latin-1 (ISO-8859-1 / ANSI) con CRLF para Microsoft Excel en español
+  // review: Genera Buffer CSV en UTF-8 con BOM (\uFEFF) para que Swagger UI y Excel en español lean tildes y eñes perfectamente
   private toLatin1CsvBuffer(rows: string[]): Buffer {
-    return Buffer.from(rows.join('\r\n'), 'latin1');
+    return Buffer.from('\uFEFF' + rows.join('\r\n'), 'utf8');
   }
 
   // review: US-10 · Reportar una nueva incidencia (creatorId tomado exclusivamente del JWT y código atómico TCK-XXXX)
@@ -703,7 +708,7 @@ export class TasksService {
       'Cerrados',
       'Acciones Trazabilidad',
       'Prom. 1ra Respuesta (min)',
-      'Calificación Promedio (CSAT)',
+      'Calificacion Promedio (CSAT)',
     ];
 
     const rows: string[] = [headers.join(';')];

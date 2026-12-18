@@ -1,4 +1,5 @@
 // src/users/users.controller.ts
+
 import { Controller, Get, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -21,7 +22,7 @@ export class UsersController {
   @Get()
   @Roles('ADMIN', 'AGENTE')
   @ApiOperation({
-    summary: 'Listar usuarios (Solo ADMIN y AGENTE)',
+    summary: '[ADMIN, AGENTE] Listar usuarios',
     description:
       'Permite al personal interno listar usuarios y filtrarlos opcionalmente por rol.',
   })

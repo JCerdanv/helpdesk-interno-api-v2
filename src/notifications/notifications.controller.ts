@@ -38,16 +38,18 @@ export class NotificationsController {
     name: 'onlyUnread',
     required: false,
     type: Boolean,
+    example: false,
     description: 'Si es true, devuelve únicamente las notificaciones sin leer.',
   })
   @ApiOkResponse({ description: 'Listado de notificaciones del usuario.' })
   findMyNotifications(
     @CurrentUser() user: AuthenticatedUser,
-    @Query('onlyUnread') onlyUnread?: boolean,
+    @Query('onlyUnread') onlyUnread?: string,
   ) {
+    // review: Evalúa estrictamente 'true' para evitar que enableImplicitConversion convierta "false" en true
     return this.notificationsService.findMyNotifications(
       user.id,
-      Boolean(onlyUnread),
+      onlyUnread === 'true',
     );
   }
 

@@ -76,7 +76,8 @@ export class TasksController {
 
   @Get('metrics/productivity/export')
   @Roles('ADMIN', 'AGENTE')
-  @Header('Content-Type', 'text/csv; charset=iso-8859-1')
+  // @Header('Content-Type', 'text/csv; charset=iso-8859-1')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="productividad-personal.csv"')
   @ApiProduces('text/csv')
   @ApiOperation({
