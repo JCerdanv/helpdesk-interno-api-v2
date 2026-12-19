@@ -228,7 +228,6 @@ El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La cre
 ABIERTO ──► EN_PROCESO ──► RESUELTO ──► CERRADO (Estado final, no reabrible)
                 ▲             │
                 └─────────────┘ (Reapertura controlada si persiste la incidencia)
-
 ```
 
 ### Flujograma del Negocio de Atención y Ciclo de Vida (`TicketStatus`)
@@ -253,7 +252,7 @@ flowchart TD
     M --> N[Encuesta CSAT 1-5 estrellas<br/>PATCH /api/tasks/:id/rate]
     N --> O([Fin: Alimenta Métricas SQL<br/>y Reporte CSV de Productividad])
 ```
-```
+
 ---
 
 ## Canal de Notificaciones Elegido (US-18)
@@ -261,7 +260,6 @@ flowchart TD
 Para los avisos automáticos de asignación, cambio de estado (**US-19**) y nuevos comentarios (**US-20**), el equipo eligió la combinación de **Bandeja Persistente en PostgreSQL + Correo Electrónico vía Nodemailer (SMTP)**:
 
 * **Motivo de elección:** Permite entrega asíncrona por correo electrónico sin exigir que el empleado tenga una sesión WebSocket abierta en tiempo real, complementada con persistencia en la tabla `notifications` (`GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/:id/read`).
-
 * **Desacoplamiento y resiliencia:** `NotificationsService` reside en su propio módulo global (`src/notifications/`) inyectado por dependencias en `TasksService` y ejecuta el envío SMTP dentro de bloques `try/catch`; si las credenciales SMTP no están configuradas o el servidor de correo tarda, la operación principal del ticket nunca falla ni se revierte.
 
 ---
