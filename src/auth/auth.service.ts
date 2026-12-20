@@ -83,6 +83,27 @@ export class AuthService {
     }
   }
 
+  async getProfile(userId: string) {
+    const profile = await this.prisma.orm.public.User.select(
+      'id',
+      'name',
+      'ecorreo',
+      'phone',
+      'role',
+      'isActive',
+      'lastLoginAt',
+      'lastSeenAt',
+    )
+      .where({ id: userId })
+      .first();
+
+    if (!profile) {
+      throw new UnauthorizedException('Usuario no encontrado.');
+    }
+    return profile;
+  }
+
+
   async login(input: LoginDto) {
     const ecorreo = input.ecorreo.trim().toLowerCase();
 
@@ -116,8 +137,11 @@ export class AuthService {
     }
 
     // review: Registra marca temporal de último acceso
+    const now = new Date();
     await this.prisma.orm.public.User.where({ id: user.id }).update({
-      lastLoginAt: new Date(),
+      // lastLoginAt: new Date(),
+      lastLoginAt: now,
+      lastSeenAt: now,
     });
 
     const payload = {

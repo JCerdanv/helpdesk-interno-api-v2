@@ -54,11 +54,10 @@ export class AuthController {
     return this.authService.login(input);
   }
 
+  // review: US-05 · Consultar perfil completo del usuario autenticado (incluye phone, lastLoginAt y lastSeenAt)
   @Get('profile')
   @ApiBearerAuth('bearer')
-  @ApiOperation({ summary: '[AUTENTICADO] Obtener el perfil del usuario autenticado',
-  
-   })
+  @ApiOperation({ summary: '[AUTENTICADO] Obtener el perfil del usuario autenticado' })
   @ApiOkResponse({ description: 'Perfil obtenido correctamente.' })
   @ApiUnauthorizedResponse({
     description: 'Token inválido o no proporcionado.',
@@ -74,6 +73,6 @@ export class AuthController {
       };
     },
   ) {
-    return request.user;
+    return this.authService.getProfile(request.user.id);
   }
 }

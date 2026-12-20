@@ -1,11 +1,13 @@
 // src/notifications/notifications.controller.ts
 
 import {
+  Body, 
   Controller,
   Get,
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -16,11 +18,13 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { Roles } from '../common/decorators/roles.decorator.js';
 import {
   CurrentUser,
   type AuthenticatedUser,
 } from '../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { SendNotificationDto } from './dto/send-notification.dto.js';
 import { NotificationsService } from './notifications.service.js';
 
 @ApiTags('Notificaciones')
@@ -82,4 +86,21 @@ export class NotificationsController {
   ) {
     return this.notificationsService.markAsRead(id, user.id);
   }
+
+  // review: v2.0 · Enviar alerta o recordatorio directo a un empleado o agente
+  @Post('send')
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary: '[ADMIN, AGENTE] Enviar alerta o recordatorio directo a un usuario',
+    description:
+      'Permite al administrador o agente enviar un recordatorio de ticket pendiente o aviso directo que aparece en tiempo real en la bandeja del destinatario.',
+  })
+  @ApiOkResponse({ description: 'Alerta enviada correctamente.' })
+  sendNotification(
+    @Body() dto: SendNotificationDto,
+    @CurrentUser() sender: AuthenticatedUser,
+  ) {
+    return this.notificationsService.sendDirectNotification(dto, sender);
+  }
+
 }

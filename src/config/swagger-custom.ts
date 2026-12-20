@@ -72,6 +72,8 @@ export const swaggerCustomJsStr = `
       const style = document.createElement('style');
       style.id = 'custom-swagger-ux-styles';
       style.textContent = [
+        '.swagger-ui .topbar { position: sticky !important; top: 0 !important; z-index: 1000 !important; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35) !important; }',
+
         '.custom-live-wrapper { display: flex !important; flex-direction: column !important; }',
         '.custom-live-wrapper > .custom-order-server { order: 1 !important; }',
         '.custom-live-wrapper > .custom-order-url { order: 2 !important; }',
@@ -436,10 +438,73 @@ export const swaggerCustomJsStr = `
     bar.appendChild(logoutBtn);
     topbar.appendChild(bar);
 
+  // review: v2.0 · Rellena automáticamente el JSON de PATCH /api/users/me con los datos actuales del usuario activo
+  function prefillUpdateMyProfileBody() {
+    const active = getActiveSession();
+    if (!active || !active.token) return;
+
+    document.querySelectorAll('.opblock.is-open').forEach((op) => {
+      const pathText = (
+        op.querySelector('.opblock-summary-path')?.textContent || ''
+      ).trim();
+      const methodText = (
+        op.querySelector('.opblock-summary-method')?.textContent || ''
+      )
+        .trim()
+        .toUpperCase();
+
+      if (methodText !== 'PATCH' || !pathText.endsWith('/users/me')) return;
+
+      const textarea = op.querySelector(
+        'textarea.body-param__text, .body-param textarea',
+      );
+      if (!textarea) return;
+
+      const signature = active.userId + ':' + active.token.slice(-12);
+      if (textarea.dataset.prefilledFor === signature) return;
+      textarea.dataset.prefilledFor = signature;
+
+      originalFetch('/api/auth/profile', {
+        headers: { Authorization: 'Bearer ' + active.token },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((profile) => {
+          if (!profile) return;
+          const payload = {
+            name: profile.name || active.name || '',
+            ecorreo: profile.ecorreo || active.email || '',
+            phone: profile.phone || '',
+          };
+
+          const setter = Object.getOwnPropertyDescriptor(
+            window.HTMLTextAreaElement.prototype,
+            'value',
+          )?.set;
+          const formatted = JSON.stringify(payload, null, 2);
+
+          if (setter) {
+            setter.call(textarea, formatted);
+          } else {
+            textarea.value = formatted;
+          }
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+          textarea.dispatchEvent(new Event('change', { bubbles: true }));
+        })
+        .catch(() => {});
+    });
+  }
+
+
+
+    // review: Observador DOM que aplica mejoras UX, compacta cajas JSON, autocompleta /users/me y renderiza CSV
     const uiObserver = new MutationObserver(() => {
-      injectSwaggerUxStyles();
-      compactShortRequestBodies();
-      renderCsvPreviewInSwagger();
+
+     injectSwaggerUxStyles();
+     compactShortRequestBodies();
+     prefillUpdateMyProfileBody();
+     enhanceAdminAssignSelector();
+     renderCsvPreviewInSwagger();
+
     });
     uiObserver.observe(document.body, { childList: true, subtree: true });
 
@@ -558,10 +623,634 @@ export const swaggerCustomJsStr = `
     }, 600);
   }
 
+
+
+  // review: v2.0 · Pastilla ejecutiva flotante (solo ADMIN) que consulta /api/users/online cada 60 segundos
+  function mountExecutivePresencePill() {
+    if (document.getElementById('helpdesk-exec-pill')) return;
+
+    const pill = document.createElement('div');
+    pill.id = 'helpdesk-exec-pill';
+    pill.style.cssText = [
+      'position:fixed',
+      'bottom:18px',
+      'right:18px',
+      'z-index:9999',
+      'display:none',
+      'max-width:360px',
+      'background:#0f172a',
+      'color:#f8fafc',
+      'border:1px solid #334155',
+      'border-left:4px solid #10b981',
+      'border-radius:12px',
+      'padding:10px 14px',
+      'box-shadow:0 10px 25px rgba(0,0,0,0.45)',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'font-size:12px',
+      'line-height:1.4',
+      // 'cursor:pointer',
+      'cursor:grab'
+    ].join(';');
+
+    const header = document.createElement('div');
+    header.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;color:#38bdf8;';
+
+    const summaryText = document.createElement('div');
+    summaryText.style.cssText = 'margin-top:4px;color:#e2e8f0;';
+
+    const deltaText = document.createElement('div');
+    deltaText.style.cssText =
+      'margin-top:4px;font-size:11px;color:#fbbf24;font-weight:600;';
+
+    pill.appendChild(header);
+    pill.appendChild(summaryText);
+    pill.appendChild(deltaText);
+    document.body.appendChild(pill);
+
+    // review: v2.0 · Activa el arrastre libre para la pastilla ejecutiva del ADMIN y guarda su posición
+    makeElementDraggable(pill, 'helpdesk_exec_pill_pos');    
+
+    let previousOnlineMap = null;
+
+    async function refreshOnlinePresence() {
+      const active = getActiveSession();
+      if (!active || active.role !== 'ADMIN') {
+        pill.style.display = 'none';
+        previousOnlineMap = null;
+        return;
+      }
+
+      try {
+        const res = await originalFetch('/api/users/online?minutes=5', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        pill.style.display = 'block';
+        const timeStr = new Date().toLocaleTimeString('es-PE', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+
+        header.innerHTML =
+          '<span>🟢 Personal en línea: ' +
+          data.totalOnline +
+          '</span><span style="color:#94a3b8;font-weight:400;">' +
+          timeStr +
+          '</span>';
+
+
+
+        // review: v2.0 · Renderiza cada usuario en línea como chip clicable (exceptuando al propio ADMIN)
+        summaryText.innerHTML = '';
+        const onlineUsers = Array.isArray(data.users) ? data.users : [];
+
+        if (onlineUsers.length === 0) {
+          summaryText.innerText = 'Sin actividad reciente';
+        } else {
+          const chipsWrap = document.createElement('div');
+          chipsWrap.style.cssText =
+            'display:flex;flex-wrap:wrap;gap:5px;margin-top:4px;';
+
+          onlineUsers.forEach((u) => {
+            const isSelfAdmin = u.id === active.userId;
+            const chip = document.createElement('button');
+            chip.type = 'button';
+
+            if (isSelfAdmin) {
+              chip.title = 'Tu sesión actual de Administrador (no seleccionable)';
+              chip.innerText = '👤 ' + u.name + ' (Tú · ' + u.role + ')';
+              chip.style.cssText = [
+                'background:#0f172a',
+                'color:#94a3b8',
+                'border:1px dashed #334155',
+                'border-radius:6px',
+                'padding:3px 7px',
+                'font-size:11px',
+                'font-weight:500',
+                'cursor:default',
+              ].join(';');
+              chip.addEventListener('click', (ev) => ev.stopPropagation());
+              chipsWrap.appendChild(chip);
+              return;
+            }
+
+            chip.title = 'Clic para copiar UUID (' + u.id + ') y rellenar formularios abiertos';
+            chip.innerText = '📋 ' + u.name + ' (' + u.role + ')';
+            chip.style.cssText = [
+              'background:#1e293b',
+              'color:#f8fafc',
+              'border:1px solid #475569',
+              'border-radius:6px',
+              'padding:3px 7px',
+              'font-size:11px',
+              'font-weight:600',
+              'cursor:pointer',
+            ].join(';');
+
+            chip.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+
+              // 1. Copia el UUID al portapapeles
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(u.id).catch(() => {});
+              }
+
+              // 2. Rellena cajas JSON abiertas con "userId" (notifications/send) o "assigneeId" (tasks/assign)
+              document
+                .querySelectorAll('.opblock.is-open textarea.body-param__text, .opblock.is-open .body-param textarea')
+                .forEach((textarea) => {
+                  try {
+                    const parsed = JSON.parse(textarea.value);
+                    let changed = false;
+                    if (Object.prototype.hasOwnProperty.call(parsed, 'userId')) {
+                      parsed.userId = u.id;
+                      changed = true;
+                    }
+                    if (Object.prototype.hasOwnProperty.call(parsed, 'assigneeId')) {
+                      parsed.assigneeId = u.id;
+                      changed = true;
+                    }
+                    if (changed) {
+                      const setter = Object.getOwnPropertyDescriptor(
+                        window.HTMLTextAreaElement.prototype,
+                        'value',
+                      )?.set;
+                      const formatted = JSON.stringify(parsed, null, 2);
+                      if (setter) setter.call(textarea, formatted);
+                      else textarea.value = formatted;
+                      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+                      textarea.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                  } catch {}
+                });
+
+              // 3. Rellena inputs de filtro "assigneeId" si GET /api/tasks está abierto
+              document
+                .querySelectorAll('.opblock.is-open input[type="text"]')
+                .forEach((inp) => {
+                  const ph = (inp.placeholder || '').toLowerCase();
+                  if (ph === 'assigneeid') {
+                    const setter = Object.getOwnPropertyDescriptor(
+                      window.HTMLInputElement.prototype,
+                      'value',
+                    )?.set;
+                    if (setter) setter.call(inp, u.id);
+                    else inp.value = u.id;
+                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                    inp.dispatchEvent(new Event('change', { bubbles: true }));
+                  }
+                });
+
+              const prevLabel = chip.innerText;
+              chip.innerText = '✅ UUID copiado (' + u.name + ')';
+              chip.style.borderColor = '#10b981';
+              setTimeout(() => {
+                chip.innerText = prevLabel;
+                chip.style.borderColor = '#475569';
+              }, 1600);
+            });
+
+            chipsWrap.appendChild(chip);
+          });
+
+          summaryText.appendChild(chipsWrap);
+        }
+
+
+
+
+        const currentMap = new Map(
+          (data.users || []).map((u) => [u.id, u.name + ' (' + u.role + ')']),
+        );
+
+        if (previousOnlineMap !== null) {
+          const joined = [];
+          const left = [];
+          currentMap.forEach((label, id) => {
+            if (!previousOnlineMap.has(id)) joined.push('+ ' + label);
+          });
+          previousOnlineMap.forEach((label, id) => {
+            if (!currentMap.has(id)) left.push('- ' + label);
+          });
+
+          const changes = [...joined, ...left];
+          if (changes.length > 0) {
+            pill.style.borderLeftColor = '#f59e0b';
+            deltaText.innerText = 'Cambio último min: ' + changes.join(' | ');
+          } else {
+            pill.style.borderLeftColor = '#10b981';
+            deltaText.innerText = 'Sin cambios en el último minuto';
+          }
+        } else {
+          deltaText.innerText = 'Monitoreo ejecutivo activo (cada 60s)';
+        }
+
+        previousOnlineMap = currentMap;
+      } catch {}
+    }
+
+    pill.title = 'Clic para actualizar ahora';
+    pill.addEventListener('click', refreshOnlinePresence);
+
+    setInterval(refreshOnlinePresence, 60_000);
+
+    // review: v2.0 · Heartbeat silencioso cada 45s para mantener activo lastSeenAt mientras la pestaña siga abierta
+    setInterval(() => {
+      const active = getActiveSession();
+      if (active && active.token) {
+        originalFetch('/api/auth/profile', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        }).catch(() => {});
+      }
+    }, 45_000);
+
+    setInterval(() => {
+      const active = getActiveSession();
+      if (active && active.role === 'ADMIN' && pill.style.display === 'none') {
+        refreshOnlinePresence();
+      } else if ((!active || active.role !== 'ADMIN') && pill.style.display !== 'none') {
+        pill.style.display = 'none';
+        previousOnlineMap = null;
+      }
+    }, 1500);
+  }
+
+
+
+
+  // review: v2.0 · Permite arrastrar libremente la pastilla operativa inferior con el mouse y recuerda su posición en localStorage
+  function makeElementDraggable(el, storageKey) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
+        const maxX = Math.max(0, window.innerWidth - 120);
+        const maxY = Math.max(0, window.innerHeight - 60);
+        el.style.left = Math.min(maxX, Math.max(0, saved.left)) + 'px';
+        el.style.top = Math.min(maxY, Math.max(0, saved.top)) + 'px';
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+      }
+    } catch {}
+
+    let isDragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    el.addEventListener('mousedown', (e) => {
+      // No iniciar arrastre si el clic fue sobre un botón interno
+      if (e.target.closest('button, select, input, a')) return;
+      isDragging = true;
+      const rect = el.getBoundingClientRect();
+      offsetX = e.clientX - rect.left;
+      offsetY = e.clientY - rect.top;
+      el.style.userSelect = 'none';
+      el.style.cursor = 'grabbing';
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      const maxX = Math.max(0, window.innerWidth - el.offsetWidth);
+      const maxY = Math.max(0, window.innerHeight - el.offsetHeight);
+      const newLeft = Math.min(maxX, Math.max(0, e.clientX - offsetX));
+      const newTop = Math.min(maxY, Math.max(0, e.clientY - offsetY));
+
+      el.style.left = newLeft + 'px';
+      el.style.top = newTop + 'px';
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!isDragging) return;
+      isDragging = false;
+      el.style.userSelect = '';
+      el.style.cursor = 'grab';
+      const rect = el.getBoundingClientRect();
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }),
+      );
+    });
+  }
+
+
+
+
+
+
+
+  // review: v2.0 · Pastilla operativa para AGENTE y EMPLEADO: lista pendientes urgentes con botón de copiado rápido y alertas en vivo
+  function mountOperationalAlertsPill() {
+    if (document.getElementById('helpdesk-ops-pill')) return;
+
+    const pill = document.createElement('div');
+    pill.id = 'helpdesk-ops-pill';
+    pill.style.cssText = [
+      'position:fixed',
+      'bottom:18px',
+      'right:18px',
+      'z-index:9999',
+      'display:none',
+      'width:390px',
+      'max-width:92vw',
+      'max-height:70vh',
+      'overflow-y:auto',
+      'background:#0f172a',
+      'color:#f8fafc',
+      'border:1px solid #334155',
+      'border-left:4px solid #38bdf8',
+      'border-radius:12px',
+      'padding:12px 14px',
+      'box-shadow:0 12px 28px rgba(0,0,0,0.5)',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'font-size:12px',
+      'line-height:1.4',
+      'cursor:grab',
+    ].join(';');
+
+    document.body.appendChild(pill);
+    makeElementDraggable(pill, 'helpdesk_ops_pill_pos');
+
+    const PRIORITY_RANK = { URGENTE: 1, ALTA: 2, MEDIA: 3, BAJA: 4 };
+    const PRIORITY_BADGE = {
+      URGENTE: '#dc2626',
+      ALTA: '#ea580c',
+      MEDIA: '#2563eb',
+      BAJA: '#475569',
+    };
+
+    // review: Copia código o UUID al portapapeles y rellena inputs {id} abiertos en Swagger
+    function copyTicketReference(code, uuid, btn) {
+      const textToCopy = uuid || code;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(textToCopy).catch(() => {});
+      }
+
+      document
+        .querySelectorAll('.opblock.is-open input[type="text"]')
+        .forEach((inp) => {
+          const placeholder = (inp.placeholder || '').toLowerCase();
+          if (placeholder === 'id' || placeholder.includes('uuid')) {
+            const setter = Object.getOwnPropertyDescriptor(
+              window.HTMLInputElement.prototype,
+              'value',
+            )?.set;
+            if (setter) setter.call(inp, uuid);
+            else inp.value = uuid;
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        });
+
+      const original = btn.innerText;
+      btn.innerText = '✅ Copiado (' + code + ')';
+      setTimeout(() => {
+        btn.innerText = original;
+      }, 1600);
+    }
+
+    async function refreshOperationalPanel() {
+      const active = getActiveSession();
+      if (!active || active.role === 'ADMIN') {
+        pill.style.display = 'none';
+        return;
+      }
+
+      try {
+        const tasksUrl =
+          active.role === 'AGENTE'
+            ? '/api/tasks?assigneeId=' + encodeURIComponent(active.userId) + '&limit=50'
+            : '/api/tasks?limit=50';
+
+        const [tasksRes, notifRes] = await Promise.all([
+          originalFetch(tasksUrl, {
+            headers: { Authorization: 'Bearer ' + active.token },
+          }),
+          originalFetch('/api/notifications?onlyUnread=true', {
+            headers: { Authorization: 'Bearer ' + active.token },
+          }),
+        ]);
+
+        if (!tasksRes.ok || !notifRes.ok) return;
+
+        const tasksPayload = await tasksRes.json();
+        const unreadNotifs = await notifRes.json();
+        const allTasks = Array.isArray(tasksPayload.data) ? tasksPayload.data : [];
+
+        // review: Filtra tickets pendientes (ABIERTO o EN_PROCESO) y ordena URGENTE primero
+        const pendingTasks = allTasks
+          .filter((t) => t.status === 'ABIERTO' || t.status === 'EN_PROCESO')
+          .sort(
+            (a, b) =>
+              (PRIORITY_RANK[a.priority] || 9) - (PRIORITY_RANK[b.priority] || 9),
+          );
+
+        const hasUrgent = pendingTasks.some((t) => t.priority === 'URGENTE');
+        pill.style.borderLeftColor =
+          hasUrgent || unreadNotifs.length > 0 ? '#ef4444' : '#10b981';
+        pill.style.display = 'block';
+
+        pill.innerHTML = '';
+
+        // Encabezado
+        const header = document.createElement('div');
+        header.style.cssText =
+          'display:flex;align-items:center;justify-content:space-between;font-weight:700;color:#38bdf8;margin-bottom:6px;';
+        header.innerHTML =
+          '<span>' +
+          (active.role === 'AGENTE'
+            ? '🛠️ Bandeja Operativa (' + pendingTasks.length + ' pendientes)'
+            : '📋 Mis Tickets Activos (' + pendingTasks.length + ')') +
+          '</span><span style="color:#fbbf24;">🔔 ' +
+          unreadNotifs.length +
+          ' nuevas</span>';
+        pill.appendChild(header);
+
+        // Lista de pendientes (hasta 5 más urgentes)
+        if (pendingTasks.length > 0) {
+          const listTitle = document.createElement('div');
+          listTitle.style.cssText =
+            'font-size:11px;color:#94a3b8;margin-bottom:4px;font-weight:600;';
+          listTitle.innerText = 'Prioritarios (clic en código para copiar UUID):';
+          pill.appendChild(listTitle);
+
+          pendingTasks.slice(0, 5).forEach((t) => {
+            const row = document.createElement('div');
+            row.style.cssText =
+              'display:flex;align-items:center;justify-content:space-between;gap:6px;background:#1e293b;padding:5px 8px;border-radius:6px;margin-bottom:4px;';
+
+            const left = document.createElement('div');
+            left.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            const badgeColor = PRIORITY_BADGE[t.priority] || '#475569';
+            left.innerHTML =
+              '<span style="background:' +
+              badgeColor +
+              ';color:#fff;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;margin-right:5px;">' +
+              t.priority +
+              '</span><span style="color:#e2e8f0;">' +
+              t.title +
+              '</span>';
+
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.innerText = '📋 ' + t.code;
+            copyBtn.title = 'Copiar UUID (' + t.id + ') y rellenar búsqueda';
+            copyBtn.style.cssText =
+              'flex-shrink:0;background:#0284c7;color:#fff;border:none;border-radius:5px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer;';
+            copyBtn.addEventListener('click', () =>
+              copyTicketReference(t.code, t.id, copyBtn),
+            );
+
+            row.appendChild(left);
+            row.appendChild(copyBtn);
+            pill.appendChild(row);
+          });
+        } else {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'color:#94a3b8;font-size:11px;margin-bottom:6px;';
+          empty.innerText = 'Sin tickets urgentes o en proceso pendientes.';
+          pill.appendChild(empty);
+        }
+
+        // Alertas o recordatorios sin leer (últimas 3)
+        if (Array.isArray(unreadNotifs) && unreadNotifs.length > 0) {
+          const notifHeader = document.createElement('div');
+          notifHeader.style.cssText =
+            'display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:6px;border-top:1px solid #334155;font-size:11px;color:#fbbf24;font-weight:700;';
+          notifHeader.innerHTML = '<span>Alertas / Recordatorios recientes</span>';
+
+          const markAllBtn = document.createElement('button');
+          markAllBtn.type = 'button';
+          markAllBtn.innerText = 'Marcar leídas';
+          markAllBtn.style.cssText =
+            'background:#334155;color:#f8fafc;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;';
+          markAllBtn.addEventListener('click', async () => {
+            await originalFetch('/api/notifications/read-all', {
+              method: 'PATCH',
+              headers: { Authorization: 'Bearer ' + active.token },
+            });
+            refreshOperationalPanel();
+          });
+          notifHeader.appendChild(markAllBtn);
+          pill.appendChild(notifHeader);
+
+          unreadNotifs.slice(0, 3).forEach((n) => {
+            const item = document.createElement('div');
+            item.style.cssText =
+              'background:#172554;border-left:3px solid #f59e0b;padding:5px 8px;border-radius:5px;margin-top:4px;font-size:11px;';
+            item.innerHTML =
+              '<div style="font-weight:700;color:#fde68a;">' +
+              n.title +
+              '</div><div style="color:#dbeafe;">' +
+              n.message +
+              '</div>';
+            pill.appendChild(item);
+          });
+        }
+      } catch {}
+    }
+
+    setInterval(refreshOperationalPanel, 30_000);
+    setInterval(() => {
+      const active = getActiveSession();
+      if (active && active.role !== 'ADMIN' && pill.style.display === 'none') {
+        refreshOperationalPanel();
+      } else if ((!active || active.role === 'ADMIN') && pill.style.display !== 'none') {
+        pill.style.display = 'none';
+      }
+    }, 1500);
+  }
+
+  // review: v2.0 · Selector visual de Agentes en PATCH /api/tasks/{id}/assign para el ADMIN
+  let cachedAgentsList = null;
+  function enhanceAdminAssignSelector() {
+    const active = getActiveSession();
+    if (!active || active.role !== 'ADMIN') return;
+
+    document.querySelectorAll('.opblock.is-open').forEach((op) => {
+      const pathText = (
+        op.querySelector('.opblock-summary-path')?.textContent || ''
+      ).trim();
+      const methodText = (
+        op.querySelector('.opblock-summary-method')?.textContent || ''
+      )
+        .trim()
+        .toUpperCase();
+
+      if (methodText !== 'PATCH' || !pathText.endsWith('/assign')) return;
+
+      const textarea = op.querySelector(
+        'textarea.body-param__text, .body-param textarea',
+      );
+      if (!textarea) return;
+
+      const container = textarea.parentElement;
+      if (!container || container.querySelector('.helpdesk-agent-picker')) return;
+
+      const pickerWrap = document.createElement('div');
+      pickerWrap.className = 'helpdesk-agent-picker';      
+      pickerWrap.style.cssText =
+        'margin-bottom:8px;display:flex;align-items:center;gap:8px;background:#1e293b;padding:6px 10px;border-radius:6px;border:1px solid #334155;';
+
+      const label = document.createElement('span');
+      label.innerText = '👤 Asignar rápido a:';
+      label.style.cssText = 'color:#38bdf8;font-size:12px;font-weight:700;';
+
+      const select = document.createElement('select');
+      select.style.cssText =
+        'flex:1;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:5px;padding:4px 8px;font-size:12px;';
+      select.innerHTML = '<option value="">Cargando agentes...</option>';
+
+      pickerWrap.appendChild(label);
+      pickerWrap.appendChild(select);
+      container.insertBefore(pickerWrap, textarea);
+
+      const populateAgents = async () => {
+        if (!cachedAgentsList) {
+          const res = await originalFetch('/api/users?role=AGENTE', {
+            headers: { Authorization: 'Bearer ' + active.token },
+          });
+          if (res.ok) cachedAgentsList = await res.json();
+        }
+        select.innerHTML =
+          '<option value="">-- Selecciona un Agente activo --</option>';
+        (cachedAgentsList || []).forEach((ag) => {
+          const opt = document.createElement('option');
+          opt.value = ag.id;
+          opt.textContent = ag.name + ' (' + ag.ecorreo + ')';
+          select.appendChild(opt);
+        });
+      };
+
+      populateAgents().catch(() => {});
+
+      select.addEventListener('change', () => {
+        if (!select.value) return;
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          'value',
+        )?.set;
+        const formatted = JSON.stringify({ assigneeId: select.value }, null, 2);
+        if (setter) setter.call(textarea, formatted);
+        else textarea.value = formatted;
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        textarea.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+  }
+
+
+
   window.addEventListener('load', () => {
     setTimeout(() => {      
 
-      mountSessionToolbar();
+    mountSessionToolbar();
+      mountExecutivePresencePill();
+      mountOperationalAlertsPill();
       injectSwaggerUxStyles();
       compactShortRequestBodies();
       renderCsvPreviewInSwagger();
