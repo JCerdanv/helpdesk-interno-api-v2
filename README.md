@@ -154,6 +154,22 @@ erDiagram
    ```
    * **API Base:** `http://localhost:3000/api`
    * **Swagger UI Interactivo:** `http://localhost:3000/api/docs`
+   * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` para monitoreo continuo sin consultas a PostgreSQL)*
+
+### Monitoreo de Disponibilidad (`GET /api/health`)
+
+El servidor expone un endpoint público y ligero (`@Public()`) diseñado para servicios de monitoreo externo (como **UptimeRobot**) que mantiene activo el contenedor en entornos *cloud* sin consumir conexiones de base de datos:
+
+* **Activación:** Requiere `ENABLE_HEALTH_CHECK=true` en el entorno (devuelve `404 Not Found` si está deshabilitado).
+* **Respuesta (`200 OK`):**
+  ```json
+  {
+    "status": "ok",
+    "service": "HelpDesk_v2",
+    "uptime": 25,
+    "timestamp": "2026-12-20T11:29:40.199Z"
+  }
+  ```
 
 ---
 
