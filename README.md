@@ -1,16 +1,6 @@
-# Help Desk Interno API — Backend
+# Help Desk Interno API v2.0 — Backend
 
-API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, trazabilidad de auditoría, métricas de rendimiento y notificaciones.
-
----
-
-## Equipo Scrum
-
-| Rol en Equipo | Integrante | Responsabilidad Principal |
-| :--- | :--- | :--- |
-| **Scrum Master** | Roberto Trinidad | Gestión de tablero Trello, revisión de PRs y coordinación de sprint |
-| **Desarrollador** | Jesús Cerdán | Arquitectura de BD (Prisma 8), Seed, Swagger UI, Interceptors y trazabilidad |
-| **Desarrollador** | Iván | Desarrollo de módulos funcionales, endpoints y validaciones de negocio |
+API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, trazabilidad de auditoría, métricas de rendimiento, monitoreo de personal en línea y notificaciones operativas en tiempo real.
 
 ---
 
@@ -19,8 +9,8 @@ API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreS
 * **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript
 * **Base de Datos & ORM:** PostgreSQL 15+ (compatible con Supabase Pooler) · Prisma ORM 8 (`@prisma/orm-postgres`)
 * **Seguridad & Validación:** JWT (`@nestjs/jwt`) · `bcryptjs` · `class-validator`
-* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT y filtro dinámico por rol
-* **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes) y `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`)
+* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, filtro dinámico por rol y pastillas flotantes arrastrables
+* **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes), `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`) y `LastSeenInterceptor` (rastreo de actividad en línea)
 
 ---
 
@@ -52,6 +42,7 @@ erDiagram
         boolean isActive
         int tokenVersion
         timestamp lastLoginAt
+        timestamp lastSeenAt
         timestamp deletedAt
         uuid deletedById
         timestamp createdAt
@@ -139,7 +130,7 @@ erDiagram
 1. **Clonar el repositorio e instalar dependencias:**
    ```bash
    git clone https://github.com
-   cd Proyecto-srcum
+   cd helpdesk-interno-api-v2
    pnpm install
    ```
 
@@ -148,7 +139,7 @@ erDiagram
    ```bash
    cp .env.example .env
    ```
-   > **Nota para Supabase:** Si conectas a una base de datos compartida en Supabase (Session Pooler puerto `5432`), agrega `?sslmode=no-verify` al final de `DATABASE_URL`. Si las tablas ya existen en la nube, omite `db init` y `seed.ts` en el paso 3.
+   > **Nota para Supabase:** Si conectas a una base de datos en Supabase (Session Pooler puerto `5432`), agrega `?sslmode=no-verify` al final de `DATABASE_URL`.
 
 3. **Emitir el contrato de Prisma 8, crear tablas y ejecutar el Seed:**
    ```bash
@@ -168,7 +159,7 @@ erDiagram
 
 ## Credenciales de Prueba (Seed)
 
-El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **7 categorías** (incluyendo `Telefonía IP` con `0` tickets) y **26 tickets** variados (`TCK-0001` a `TCK-0026`).
+El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **7 categorías** (incluyendo `Telefonía IP` con `0` tickets) y **45 tickets** variados (`TCK-0001` a `TCK-0045`).
 
 * **Contraseña común:** `Password123!`
 * **Campo de inicio de sesión:** `ecorreo`
@@ -186,24 +177,17 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 
 ---
 
-## Registro y Administración de Cuentas
+## Registro, Autogestión de Perfil y Administración de Cuentas
 
-Para registrar un empleado, envía `POST /api/auth/register` con `name`, `ecorreo` y `password`; `phone` es opcional. La contraseña debe tener al menos 8 caracteres. Las cuentas nuevas reciben el rol `EMPLEADO` definido en el schema.
-
-```json
-{
-  "name": "Ana Torres",
-  "ecorreo": "ana@empresa.com",
-  "password": "ClaveSegura123",
-  "phone": "+51 987 654 321"
-}
-```
-
-La respuesta confirma la creación y contiene los datos públicos de la cuenta; nunca incluye la contraseña. Si el correo ya está registrado o los datos no son válidos, la API responde con un error en español.
-
-Para iniciar sesión, envía `POST /api/auth/login` con `ecorreo` y `password`; la respuesta incluye un JWT de acceso (`access_token`). El listado de usuarios activos se consulta con `GET /api/users` y acepta los filtros opcionales `role` (por ejemplo `GET /api/users?role=AGENTE`) e `includeInactive=true`. Solo los roles `ADMIN` y `AGENTE` pueden acceder al listado.
-
-El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La creación de cuentas con roles internos (`POST /api/users` con rol `ADMIN` o `AGENTE`) y la modificación de roles (`PATCH /api/users/:id/role`) son responsabilidad exclusiva de un `ADMIN`.
+* **Registro público (`POST /api/auth/register`):** Crea cuentas con rol `EMPLEADO` (`name`, `ecorreo`, `password` mínimo 8 caracteres y `phone` opcional) y rechaza cualquier intento de enviar `role`.
+* **Inicio de sesión y perfil (`POST /api/auth/login` · `GET /api/auth/profile`):** Devuelve el JWT de acceso (`access_token`) y consulta los datos completos del usuario autenticado (`phone`, `lastLoginAt`, `lastSeenAt`).
+* **Autogestión de datos personales (`PATCH /api/users/me`):** Permite a cualquier usuario autenticado (`ADMIN`, `AGENTE`, `EMPLEADO`) actualizar su `name`, `ecorreo`, `phone` o `password` sin modificar su rol ni estado activo. En Swagger UI el formulario se autocompleta automáticamente con los datos actuales de la sesión.
+* **Administración de cuentas y roles (`ADMIN`):**
+  * `POST /api/users`: Creación de cuentas internas (`ADMIN` o `AGENTE`).
+  * `PATCH /api/users/:id`: Edición de datos personales, rol o estado activo de un `AGENTE` o `EMPLEADO` (bloqueado sobre otros `ADMIN`).
+  * `PATCH /api/users/:id/role`: Cambio directo de rol con invalidación de sesiones previas (`tokenVersion`).
+  * `GET /api/users`: Listado de usuarios con filtros opcionales `?role=` e `?includeInactive=true`.
+  * `GET /api/users/online`: Monitoreo ejecutivo en tiempo real del personal conectado (actividad registrada mediante `LastSeenInterceptor`).
 
 ---
 
@@ -213,13 +197,14 @@ El registro público siempre asigna `EMPLEADO` y rechaza el campo `role`. La cre
 
 | Recurso / Acción | `EMPLEADO` | `AGENTE` | `ADMIN` |
 | :--- | :---: | :---: | :---: |
-| **Usuarios y Roles** (`GET/POST /users`, `PATCH /users/:id/role`) | Solo su perfil (`GET /auth/profile`) | Listar usuarios activos y consultar su perfil | Listar usuarios, crear cuentas internas (`ADMIN`/`AGENTE`) y cambiar roles |
+| **Perfil y Cuentas** (`GET /auth/profile`, `PATCH /users/me`, `POST/PATCH /users`) | Consultar su perfil y editar sus propios datos (`PATCH /users/me`) | Listar usuarios activos, consultar su perfil y editar sus propios datos | Listar usuarios, crear cuentas internas, editar subordinados (`AGENTE`/`EMPLEADO`) y monitorear en línea (`GET /users/online`) |
 | **Catálogo de Categorías** (`GET /categories`) | Lectura (activas) | Lectura (activas) | CRUD completo + Soft Delete |
 | **Crear Ticket** (`POST /tasks`) | Sí (`creatorId` = JWT) | Sí | Sí |
 | **Listar / Ver Tickets** (`GET /tasks`, `GET /tasks/:id`) | Solo tickets propios | Todos los tickets (paginación SQL) | Todos los tickets (paginación SQL) |
 | **Asignar Agente** (`PATCH /tasks/:id/assign`) | No | Solo autoasignarse tickets sin asignar | Asignar o reasignar a cualquier `AGENTE` activo |
 | **Cambiar Estado** (`PATCH /tasks/:id/status`) | Confirmar `CERRADO` o reabrir desde `RESUELTO` | Solo tickets asignados a él (`EN_PROCESO` -> `RESUELTO`) | Todas las transiciones válidas |
 | **Comentarios** (`POST/GET /tasks/:id/comments`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) | Todos + notas internas (`isInternal`) |
+| **Alertas y Recordatorios** (`GET /notifications`, `POST /notifications/send`) | Consultar y marcar sus notificaciones | Consultar notificaciones y enviar recordatorios directos | Consultar notificaciones y enviar recordatorios ejecutivos directos |
 | **Calificación CSAT** (`PATCH /tasks/:id/rate`) | Solo en tickets propios (`RESUELTO`/`CERRADO`) | No | No |
 | **Métricas y Exportación CSV** (`GET /tasks/metrics`) | No | Consulta de métricas y exportación CSV | Consulta de métricas y exportación CSV |
 
@@ -256,12 +241,12 @@ flowchart TD
 
 ---
 
-## Canal de Notificaciones Elegido (US-18)
+## Canal de Notificaciones, Recordatorios y Presencia en Tiempo Real (v2.0)
 
-Para los avisos automáticos de asignación, cambio de estado (**US-19**) y nuevos comentarios (**US-20**), el equipo eligió la combinación de **Bandeja Persistente en PostgreSQL + Correo Electrónico vía Nodemailer (SMTP)**:
-
-* **Motivo de elección:** Permite entrega asíncrona por correo electrónico sin exigir que el empleado tenga una sesión WebSocket abierta en tiempo real, complementada con persistencia en la tabla `notifications` (`GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/:id/read`).
-* **Desacoplamiento y resiliencia:** `NotificationsService` reside en su propio módulo global (`src/notifications/`) inyectado por dependencias en `TasksService` y ejecuta el envío SMTP dentro de bloques `try/catch`; si las credenciales SMTP no están configuradas o el servidor de correo tarda, la operación principal del ticket nunca falla ni se revierte.
+* **Bandeja Persistente en PostgreSQL + Correo Electrónico vía Nodemailer (SMTP):** Entrega asíncrona sin exigir sockets abiertos, complementada con consulta de pendientes (`GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/:id/read`) y envío directo de recordatorios (`POST /api/notifications/send`).
+* **Experiencia Ejecutiva y Operativa en Swagger UI (`swagger-custom.ts`):**
+  * **Pastilla Ejecutiva (`ADMIN`):** Monitorea cada 60 segundos quién está conectado (`GET /api/users/online`), resalta ingresos/salidas del último minuto y permite copiar con un clic el UUID de cualquier agente o empleado activo (exceptuando al propio administrador) para rellenar formularios.
+  * **Bandeja Operativa (`AGENTE` / `EMPLEADO`):** Lista en vivo los tickets pendientes priorizados (`URGENTE` primero) con botón de copiado rápido de UUID y visualización instantánea de alertas sin leer. Ambas pastillas son arrastrables libremente y conservan su ubicación en pantalla.
 
 ---
 
@@ -271,18 +256,18 @@ La agrupación por estado, prioridad y categoría se resuelve directamente en Po
 
 ```json
 {
-  "totalTickets": 26,
+  "totalTickets": 45,
   "byStatus": {
-    "ABIERTO": 6,
-    "EN_PROCESO": 7,
-    "RESUELTO": 6,
-    "CERRADO": 7
+    "ABIERTO": 10,
+    "EN_PROCESO": 12,
+    "RESUELTO": 10,
+    "CERRADO": 13
   },
   "byPriority": {
-    "BAJA": 5,
-    "MEDIA": 8,
-    "ALTA": 8,
-    "URGENTE": 5
+    "BAJA": 8,
+    "MEDIA": 14,
+    "ALTA": 14,
+    "URGENTE": 9
   },
   "byCategory": [
     {
@@ -293,16 +278,24 @@ La agrupación por estado, prioridad y categoría se resuelve directamente en Po
       "count": 0
     }
   ],
-  "avgResolutionHours": 1.1,
-  "averageRating": 4.71,
-  "ratedTicketsCount": 7
+  "avgResolutionHours": 1.05,
+  "averageRating": 4.77,
+  "ratedTicketsCount": 13
 }
 ```
 
 ---
 
-## Flujo de Trabajo Git & Scrum
+## Flujo de Trabajo Git
 
-1. Crear rama desde `main` por historia de usuario: `feat/nombre-modulo` o `fix/descripcion`.
+1. Crear rama desde `main` por funcionalidad: `feat/nombre-modulo` o `fix/descripcion`.
 2. Mantener commits atómicos siguiendo Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
-3. Abrir **Pull Request** hacia `main` verificando compilación limpia (`pnpm run build` / `0 errors`) y revisión por al menos un compañero del equipo.
+3. Abrir **Pull Request** hacia `main` verificando compilación limpia (`pnpm run build` / `0 errors`) antes del merge.
+
+
+---
+
+## 👨‍💻 Autor
+
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.0 — Backend
+
