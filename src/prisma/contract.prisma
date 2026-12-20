@@ -49,6 +49,7 @@ model User {
   isActive        Boolean            @default(true)
   tokenVersion    Int                @default(0)
   lastLoginAt     DateTime?
+  lastSeenAt      DateTime?
   deletedAt       DateTime?
   deletedById     String?
   createdTickets  Ticket[]           @relation("TicketCreator")

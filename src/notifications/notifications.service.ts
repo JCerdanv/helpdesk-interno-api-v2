@@ -98,6 +98,63 @@ export class NotificationsService {
     }
   }
 
+
+
+    // review: v2.0 · Envío directo de recordatorios o alertas ejecutivas desde ADMIN o AGENTE
+  async sendDirectNotification(
+    dto: {
+      userId: string;
+      ticketId?: string;
+      title: string;
+      message: string;
+    },
+    sender: { id: string; name: string; role: string },
+  ) {
+    const recipient = await this.prisma.orm.public.User.select(
+      'id',
+      'name',
+      'ecorreo',
+      'role',
+      'isActive',
+      'deletedAt',
+    )
+      .where({ id: dto.userId })
+      .first();
+
+    if (!recipient || recipient.deletedAt !== null || !recipient.isActive) {
+      throw new NotFoundException(
+        'El usuario destinatario no existe o está inactivo.',
+      );
+    }
+
+    if (dto.ticketId) {
+      const ticket = await this.prisma.orm.public.Ticket.select('id', 'deletedAt')
+        .where({ id: dto.ticketId })
+        .first();
+      if (!ticket || ticket.deletedAt !== null) {
+        throw new NotFoundException('El ticket vinculado no existe.');
+      }
+    }
+
+    const formattedTitle = `[${sender.role} · ${sender.name}] ${dto.title}`;
+
+    await this.dispatch({
+      userId: recipient.id,
+      ticketId: dto.ticketId ?? null,
+      type: 'TICKET_ASSIGNED',
+      title: formattedTitle,
+      message: dto.message,
+    });
+
+    return {
+      message: `Recordatorio enviado correctamente a ${recipient.name} (${recipient.role}).`,
+    };
+  }
+
+
+
+
+
   // review: US-18 · Consulta la bandeja de notificaciones del usuario autenticado
   async findMyNotifications(userId: string, onlyUnread = false) {
     let query = this.prisma.orm.public.Notification.select(
