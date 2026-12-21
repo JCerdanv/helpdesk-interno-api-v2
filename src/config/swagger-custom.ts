@@ -241,17 +241,21 @@ export const swaggerCustomJsStr = `
 
 
 
+  
   // review: Filtra visualmente los endpoints según el rol activo [ADMIN], [ADMIN, AGENTE], [EMPLEADO], [AUTENTICADO]
   function filterSwaggerByRole(role) {
     const sections = document.querySelectorAll('.opblock-tag-section');
 
     sections.forEach((section) => {
-      if (role === 'ADMIN') {
-        section.style.display = '';
-        section.querySelectorAll('.opblock').forEach((op) => {
-          op.style.display = '';
-        });
-        return;
+      switch (true) {
+        case !swaggerUxEnabled || role === 'ADMIN':
+          section.style.display = '';
+          section.querySelectorAll('.opblock').forEach((op) => {
+            op.style.display = '';
+          });
+          return;
+        default:
+          break;
       }
 
       const opblocks = section.querySelectorAll('.opblock');
@@ -266,12 +270,18 @@ export const swaggerCustomJsStr = `
         const hasAuthLock = Boolean(op.querySelector('.authorization__btn'));
 
         let roleTag = '';
-        if (rawDesc.startsWith('[') && rawDesc.indexOf(']') > 1) {
-          roleTag = rawDesc.substring(1, rawDesc.indexOf(']')).trim();
-        } else if (rawDesc.includes('SOLO ADMIN Y AGENTE')) {
-          roleTag = 'ADMIN, AGENTE';
-        } else if (rawDesc.includes('SOLO ADMIN')) {
-          roleTag = 'ADMIN';
+        switch (true) {
+          case rawDesc.startsWith('[') && rawDesc.indexOf(']') > 1:
+            roleTag = rawDesc.substring(1, rawDesc.indexOf(']')).trim();
+            break;
+          case rawDesc.includes('SOLO ADMIN Y AGENTE'):
+            roleTag = 'ADMIN, AGENTE';
+            break;
+          case rawDesc.includes('SOLO ADMIN'):
+            roleTag = 'ADMIN';
+            break;
+          default:
+            break;
         }
 
         let hideOp = false;
@@ -301,35 +311,122 @@ export const swaggerCustomJsStr = `
         if (!hideOp) visibleOpsCount++;
       });
 
-      if (opblocks.length > 0) {
-        section.style.display = visibleOpsCount > 0 ? '' : 'none';
-      } else {
-        section.style.display = '';
+      switch (opblocks.length > 0) {
+        case true:
+          section.style.display = visibleOpsCount > 0 ? '' : 'none';
+          break;
+        default:
+          section.style.display = '';
+          break;
       }
     });
   }
 
+
+
+
+
+
   // Intercepta fetch para capturar access_token en /auth/login e inyectar el Bearer activo
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = async function (input, init = {}) {
-    const url = typeof input === 'string' ? input : input?.url || '';
-    const active = getActiveSession();
+  // review: v2.1 · Política de inactividad por rol leída desde GET /api/auth/session-policy (fuente única en .env)
+  let sessionPolicyCache = {
+    ADMIN: 5,
+    AGENTE: 15,
+    EMPLEADO: 10,
+  };
+  let lastHumanActivityAt = Date.now();
+  let refreshInFlight = null;
 
-    if (active && active.token && !url.includes('/auth/login') && !url.includes('/auth/register')) {
-      const headers = new Headers(init.headers || {});
-      if (!headers.has('Authorization')) {
-        headers.set('Authorization', 'Bearer ' + active.token);
+
+
+
+    // review: v2.1 · Interruptor maestro de mejoras UX controlado desde .env y endpoint PATCH /api/swagger-ux
+  let swaggerUxEnabled = true;
+
+  async function syncSwaggerUxFlag() {
+    try {
+      const res = await originalFetch('/api/swagger-ux');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data?.enabled !== 'boolean') return;
+
+      swaggerUxEnabled = data.enabled;
+      const execPill = document.getElementById('helpdesk-exec-pill');
+      const opsPill = document.getElementById('helpdesk-ops-pill');
+      const idleBadge = document.getElementById('helpdesk-idle-badge');
+
+      switch (swaggerUxEnabled) {
+        case false:
+          if (execPill) execPill.style.display = 'none';
+          if (opsPill) opsPill.style.display = 'none';
+          if (idleBadge) idleBadge.style.display = 'none';
+          filterSwaggerByRole('ADMIN'); // Muestra todos los endpoints nativos sin filtrar
+          break;
+        default:
+          break;
       }
-      init = { ...init, headers };
+    } catch {}
+  }
+
+
+
+
+
+
+  ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'].forEach((evt) => {
+    window.addEventListener(
+      evt,
+      () => {
+        lastHumanActivityAt = Date.now();
+      },
+      { passive: true },
+    );
+  });
+
+  function getMaxIdleMsForRole(role) {
+    const mins = sessionPolicyCache[role] || 10;
+    return mins * 60_000;
+  }
+
+  function isHumanRecentlyActive(role) {
+    return Date.now() - lastHumanActivityAt < getMaxIdleMsForRole(role);
+  }
+
+  // Intercepta fetch para capturar access_token + refresh_token en /auth/login e inyectar el Bearer activo
+  const originalFetch = window.fetch.bind(window);
+
+  async function loadSessionPolicyFromApi() {
+    try {
+      const res = await originalFetch('/api/auth/session-policy');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.idleTimeoutByRoleMinutes) {
+          sessionPolicyCache = {
+            ...sessionPolicyCache,
+            ...data.idleTimeoutByRoleMinutes,
+          };
+        }
+      }
+    } catch {}
+  }
+
+  // review: v2.1 · Renueva silenciosamente el access_token usando /api/auth/refresh si el usuario sigue activo
+  async function trySilentTokenRefresh(active) {
+    if (!active || !active.refreshToken || !isHumanRecentlyActive(active.role)) {
+      return null;
     }
+    if (refreshInFlight) return refreshInFlight;
 
-    const response = await originalFetch(input, init);
-
-    if (url.includes('/auth/login') && response.ok) {
+    refreshInFlight = (async () => {
       try {
-        const cloned = response.clone();
-        const data = await cloned.json();
-        if (data && data.access_token && data.user) {
+        const res = await originalFetch('/api/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: active.refreshToken }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && data.access_token && data.refresh_token && data.user) {
           const vault = getSessionsVault();
           vault[data.user.id] = {
             userId: data.user.id,
@@ -337,6 +434,70 @@ export const swaggerCustomJsStr = `
             name: data.user.name,
             role: data.user.role,
             token: data.access_token,
+            refreshToken: data.refresh_token,
+          };
+          saveSessionsVault(vault);
+          setCurrentUserId(data.user.id);
+          applySwaggerAuth(data.access_token);
+          return data.access_token;
+        }
+      } catch {}
+      return null;
+    })();
+
+    try {
+      return await refreshInFlight;
+    } finally {
+      refreshInFlight = null;
+    }
+  }
+
+  window.fetch = async function (input, init = {}) {
+    const url = typeof input === 'string' ? input : input?.url || '';
+    const active = getActiveSession();
+    const isAuthPublicRoute =
+      url.includes('/auth/login') ||
+      url.includes('/auth/register') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/session-policy');
+
+    if (active && active.token && !isAuthPublicRoute) {
+      const headers = new Headers(init.headers || {});
+      if (!headers.has('Authorization')) {
+        headers.set('Authorization', 'Bearer ' + active.token);
+      }
+      init = { ...init, headers };
+    }
+
+    let response = await originalFetch(input, init);
+
+    // review: v2.1 · Si el access_token expiró (401) pero hubo actividad humana reciente, renovar y reintentar 1 vez
+    if (response.status === 401 && active && active.refreshToken && !isAuthPublicRoute) {
+      const renewedToken = await trySilentTokenRefresh(active);
+      if (renewedToken) {
+        const retryHeaders = new Headers(init.headers || {});
+        retryHeaders.set('Authorization', 'Bearer ' + renewedToken);
+        response = await originalFetch(input, { ...init, headers: retryHeaders });
+      }
+    }
+
+    if (url.includes('/auth/login') && response.ok) {
+      try {
+        const cloned = response.clone();
+        const data = await cloned.json();
+        if (data && data.access_token && data.user) {
+          lastHumanActivityAt = Date.now();
+          if (typeof data.idleTimeoutMinutes === 'number') {
+            sessionPolicyCache[data.user.role] = data.idleTimeoutMinutes;
+          }
+          const vault = getSessionsVault();
+          vault[data.user.id] = {
+            userId: data.user.id,
+            email: data.user.ecorreo,
+            name: data.user.name,
+            role: data.user.role,
+            token: data.access_token,
+            refreshToken: data.refresh_token || null,
           };
           saveSessionsVault(vault);
           setCurrentUserId(data.user.id);
@@ -360,8 +521,14 @@ export const swaggerCustomJsStr = `
       } catch {}
     }
 
+    // review: v2.1 · Sincroniza al instante si el ADMIN activa o desactiva PATCH /api/swagger-ux
+    if (url.includes('/swagger-ux') && response.ok) {
+      void syncSwaggerUxFlag();
+    }
+
     return response;
   };
+
 
   function mountSessionToolbar() {
     if (document.getElementById('helpdesk-session-bar')) return;
@@ -421,16 +588,28 @@ export const swaggerCustomJsStr = `
     logoutBtn.innerText = 'Salir';
     logoutBtn.style.cssText =
       'padding:4px 10px;border-radius:6px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-weight:600;';
+
+
+    // review: v2.1 · Cierra la sesión local y revoca el refreshToken en PostgreSQL
     logoutBtn.addEventListener('click', () => {
       const currentId = getCurrentUserId();
       if (currentId) {
         const vault = getSessionsVault();
+        const sessionToClose = vault[currentId];
+        if (sessionToClose?.refreshToken) {
+          originalFetch('/api/auth/logout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken: sessionToClose.refreshToken }),
+          }).catch(() => {});
+        }
         delete vault[currentId];
         saveSessionsVault(vault);
       }
       setCurrentUserId('');
       applySwaggerAuth('');
     });
+
 
     bar.appendChild(statusBadge);
     bar.appendChild(quickSelect);
@@ -517,19 +696,24 @@ export const swaggerCustomJsStr = `
         const vault = getSessionsVault();
         let vaultModified = false;
 
-        // Limpia sesiones expiradas de la bóveda y calcula minutos/segundos restantes
-        Object.keys(vault).forEach((uid) => {
-          const entry = vault[uid];
-          const payload = entry?.token ? decodeJwtPayload(entry.token) : null;
-          if (!payload || (payload.exp && payload.exp * 1000 <= now)) {
+      // review: v2.1 · Limpia sesiones expiradas de la bóveda o renueva silenciosamente si hay actividad reciente
+      Object.keys(vault).forEach((uid) => {
+        const entry = vault[uid];
+        const payload = entry?.token ? decodeJwtPayload(entry.token) : null;
+        if (!payload || (payload.exp && payload.exp * 1000 <= now)) {
+          if (entry?.refreshToken && isHumanRecentlyActive(entry.role)) {
+            void trySilentTokenRefresh(entry);
+          } else {
             delete vault[uid];
             vaultModified = true;
-          } else {
-            entry._remainingSec = payload.exp
-              ? Math.max(0, Math.floor((payload.exp * 1000 - now) / 1000))
-              : null;
           }
-        });
+        } else {
+          entry._remainingSec = payload.exp
+            ? Math.max(0, Math.floor((payload.exp * 1000 - now) / 1000))
+            : null;
+        }
+      });
+
 
         if (vaultModified) {
           saveSessionsVault(vault);
@@ -675,10 +859,13 @@ export const swaggerCustomJsStr = `
 
     async function refreshOnlinePresence() {
       const active = getActiveSession();
-      if (!active || active.role !== 'ADMIN') {
-        pill.style.display = 'none';
-        previousOnlineMap = null;
-        return;
+      switch (true) {
+        case !swaggerUxEnabled || !active || active.role !== 'ADMIN':
+          pill.style.display = 'none';
+          previousOnlineMap = null;
+          return;
+        default:
+          break;
       }
 
       try {
@@ -858,23 +1045,32 @@ export const swaggerCustomJsStr = `
 
     setInterval(refreshOnlinePresence, 60_000);
 
-    // review: v2.0 · Heartbeat silencioso cada 45s para mantener activo lastSeenAt mientras la pestaña siga abierta
+
+    // review: v2.1 · Heartbeat condicionado al tiempo de inactividad por rol definido en .env
     setInterval(() => {
       const active = getActiveSession();
-      if (active && active.token) {
+      if (active && active.token && isHumanRecentlyActive(active.role)) {
         originalFetch('/api/auth/profile', {
           headers: { Authorization: 'Bearer ' + active.token },
         }).catch(() => {});
       }
     }, 45_000);
 
+
     setInterval(() => {
       const active = getActiveSession();
-      if (active && active.role === 'ADMIN' && pill.style.display === 'none') {
-        refreshOnlinePresence();
-      } else if ((!active || active.role !== 'ADMIN') && pill.style.display !== 'none') {
-        pill.style.display = 'none';
-        previousOnlineMap = null;
+      switch (true) {
+        case !swaggerUxEnabled || !active || active.role !== 'ADMIN':
+          if (pill.style.display !== 'none') {
+            pill.style.display = 'none';
+            previousOnlineMap = null;
+          }
+          break;
+        case pill.style.display === 'none':
+          refreshOnlinePresence();
+          break;
+        default:
+          break;
       }
     }, 1500);
   }
@@ -1013,12 +1209,15 @@ export const swaggerCustomJsStr = `
       }, 1600);
     }
 
-    async function refreshOperationalPanel() {
-      const active = getActiveSession();
-      if (!active || active.role === 'ADMIN') {
-        pill.style.display = 'none';
-        return;
-      }
+ async function refreshOperationalPanel() {
+   const active = getActiveSession();
+   switch (true) {
+     case !swaggerUxEnabled || !active || active.role === 'ADMIN':
+       pill.style.display = 'none';
+       return;
+     default:
+       break;
+   }
 
       try {
         const tasksUrl =
@@ -1157,19 +1356,26 @@ export const swaggerCustomJsStr = `
     setInterval(refreshOperationalPanel, 30_000);
     setInterval(() => {
       const active = getActiveSession();
-      if (active && active.role !== 'ADMIN' && pill.style.display === 'none') {
-        refreshOperationalPanel();
-      } else if ((!active || active.role === 'ADMIN') && pill.style.display !== 'none') {
-        pill.style.display = 'none';
+      switch (true) {
+        case !swaggerUxEnabled || !active || active.role === 'ADMIN':
+          if (pill.style.display !== 'none') pill.style.display = 'none';
+          break;
+        case pill.style.display === 'none':
+          refreshOperationalPanel();
+          break;
+        default:
+          break;
       }
     }, 1500);
-  }
+  }  
 
   // review: v2.0 · Selector visual de Agentes en PATCH /api/tasks/{id}/assign para el ADMIN
   let cachedAgentsList = null;
   function enhanceAdminAssignSelector() {
+
     const active = getActiveSession();
-    if (!active || active.role !== 'ADMIN') return;
+    if (!swaggerUxEnabled || !active || active.role !== 'ADMIN') return;
+
 
     document.querySelectorAll('.opblock.is-open').forEach((op) => {
       const pathText = (
@@ -1245,10 +1451,97 @@ export const swaggerCustomJsStr = `
 
 
 
-  window.addEventListener('load', () => {
-    setTimeout(() => {      
+  // review: v2.1 · Cuenta regresiva visual de inactividad por rol y cierre automático al llegar a 00:00
+  function mountIdleCountdownIndicator() {
+    if (document.getElementById('helpdesk-idle-badge')) return;
 
-    mountSessionToolbar();
+    const badge = document.createElement('span');
+    badge.id = 'helpdesk-idle-badge';
+    badge.style.cssText = [
+      'display:none',
+      'margin-left:10px',
+      'padding:3px 9px',
+      'border-radius:999px',
+      'font-size:11px',
+      'font-weight:700',
+      'font-family:monospace',
+      'background:#0f172a',
+      'color:#38bdf8',
+      'border:1px solid #334155',
+    ].join(';');
+
+    setInterval(() => {
+      const topbar = document.querySelector('.swagger-ui .topbar-wrapper');
+      if (topbar && !document.getElementById('helpdesk-idle-badge')) {
+        topbar.appendChild(badge);
+      }
+
+      const active = getActiveSession();
+      if (!swaggerUxEnabled || !active || !active.token) {
+        badge.style.display = 'none';
+        return;
+      }
+
+
+      const maxIdleMs = getMaxIdleMsForRole(active.role);
+      const elapsedMs = Date.now() - lastHumanActivityAt;
+      const remainingMs = Math.max(0, maxIdleMs - elapsedMs);
+      const totalSec = Math.ceil(remainingMs / 1000);
+      const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const secs = String(totalSec % 60).padStart(2, '0');
+
+      badge.style.display = 'inline-block';
+
+      switch (true) {
+        case totalSec === 0: {
+          badge.style.background = '#7f1d1d';
+          badge.style.color = '#fecaca';
+          badge.style.borderColor = '#ef4444';
+          badge.innerText = '🔒 Cerrada por inactividad';
+
+          const vault = getSessionsVault();
+          const current = vault[active.userId];
+          if (current?.refreshToken) {
+            originalFetch('/api/auth/logout', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ refreshToken: current.refreshToken }),
+            }).catch(() => {});
+          }
+          delete vault[active.userId];
+          saveSessionsVault(vault);
+          setCurrentUserId('');
+          applySwaggerAuth('');
+          break;
+        }
+
+        case totalSec <= 60:
+          badge.style.background = '#78350f';
+          badge.style.color = '#fde68a';
+          badge.style.borderColor = '#f59e0b';
+          badge.innerText = '⚠️ Expira en ' + mins + ':' + secs;
+          break;
+
+        default:
+          badge.style.background = '#0f172a';
+          badge.style.color = '#38bdf8';
+          badge.style.borderColor = '#334155';
+          badge.innerText = '⏳ Inactividad (' + active.role + '): ' + mins + ':' + secs;
+          break;
+      }
+    }, 1000);
+  }
+
+
+  
+
+  window.addEventListener('load', () => {
+    setTimeout(() => {
+      syncSwaggerUxFlag();
+      setInterval(syncSwaggerUxFlag, 15_000);
+      loadSessionPolicyFromApi();
+      mountSessionToolbar();
+      mountIdleCountdownIndicator();
       mountExecutivePresencePill();
       mountOperationalAlertsPill();
       injectSwaggerUxStyles();
