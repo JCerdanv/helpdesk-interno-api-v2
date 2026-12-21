@@ -18,6 +18,8 @@ import { UsersModule } from './users/users.module.js';
 
 import { LastSeenInterceptor } from './common/interceptors/last-seen.interceptor.js';
 
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -44,6 +46,15 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
       serviceId: 'proyecto-scrum',
     }),
+
+    // review: v2.1 · Rate Limiting global (máximo 60 peticiones por minuto por IP)
+    ThrottlerModule.forRoot([
+      {
+        ttl: 60_000,
+        limit: 60,
+      },
+    ]),
+
     PrismaModule,
     AuthModule,
     NotificationsModule,
@@ -54,6 +65,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
   controllers: [AppController],
   providers: [
     AppService,
+    // review: v2.1 · Guardia global contra abuso de peticiones (HTTP 429 Too Many Requests)
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     // review: Protección JWT y de Roles aplicada de forma uniforme en toda la API
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

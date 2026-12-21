@@ -10,6 +10,26 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+// review: Traduce el código HTTP a su etiqueta estándar (incluye 429 Too Many Requests del Rate Limiter)
+function resolveHttpErrorLabel(status: number, fallback?: string): string {
+  switch (status) {
+    case HttpStatus.BAD_REQUEST:
+      return 'Bad Request';
+    case HttpStatus.UNAUTHORIZED:
+      return 'Unauthorized';
+    case HttpStatus.FORBIDDEN:
+      return 'Forbidden';
+    case HttpStatus.NOT_FOUND:
+      return 'Not Found';
+    case HttpStatus.CONFLICT:
+      return 'Conflict';
+    case HttpStatus.TOO_MANY_REQUESTS:
+      return 'Too Many Requests';
+    default:
+      return fallback ?? 'Internal Server Error';
+  }
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -23,36 +43,70 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let message: string | string[] = 'Error interno del servidor';
     let error = 'Internal Server Error';
 
-    // review: 1. Errores HTTP controlados de NestJS (400, 401, 403, 404, 409)
-    if (exception instanceof HttpException) {
-      statusCode = exception.getStatus();
-      const res = exception.getResponse();
-      if (typeof res === 'string') {
-        message = res;
-      } else if (typeof res === 'object' && res !== null) {
-        const body = res as Record<string, unknown>;
-        message = (body.message as string | string[]) ?? exception.message;
-        error = (body.error as string) ?? exception.name;
+    switch (true) {
+      // review: 1. Errores HTTP controlados de NestJS (400, 401, 403, 404, 409, 429)
+      case exception instanceof HttpException: {
+        statusCode = exception.getStatus();
+        const res = exception.getResponse();
+
+        switch (typeof res) {
+          case 'string':
+            message = res;
+            error = resolveHttpErrorLabel(statusCode, exception.name);
+            break;
+          case 'object':
+            if (res !== null) {
+              const body = res as Record<string, unknown>;
+              message = (body.message as string | string[]) ?? exception.message;
+              error =
+                (body.error as string) ??
+                resolveHttpErrorLabel(statusCode, exception.name);
+            }
+            break;
+          default:
+            message = exception.message;
+            error = resolveHttpErrorLabel(statusCode, exception.name);
+            break;
+        }
+        break;
       }
-    } else if (typeof exception === 'object' && exception !== null) {
+
       // review: 2. Errores nativos de PostgreSQL (pg driver) traducidos a HTTP sin exponer SQL interno
-      const pgErr = exception as { code?: string; detail?: string };
-      if (pgErr.code === '23505') {
-        statusCode = HttpStatus.CONFLICT;
-        error = 'Conflict';
-        message = 'Ya existe un registro con ese valor único (correo, nombre o código).';
-      } else if (pgErr.code === '23503') {
-        statusCode = HttpStatus.BAD_REQUEST;
-        error = 'Bad Request';
-        message = 'Operación rechazada por integridad referencial: existen registros relacionados o la referencia no existe.';
+      case typeof exception === 'object' && exception !== null: {
+        const pgErr = exception as { code?: string; detail?: string };
+
+        switch (pgErr.code) {
+          case '23505':
+            statusCode = HttpStatus.CONFLICT;
+            error = 'Conflict';
+            message =
+              'Ya existe un registro con ese valor único (correo, nombre o código).';
+            break;
+          case '23503':
+            statusCode = HttpStatus.BAD_REQUEST;
+            error = 'Bad Request';
+            message =
+              'Operación rechazada por integridad referencial: existen registros relacionados o la referencia no existe.';
+            break;
+          default:
+            break;
+        }
+        break;
       }
+
+      default:
+        break;
     }
 
-    if (statusCode >= 500) {
-      this.logger.error(
-        `[${request.method}] ${request.url} -> ${statusCode}`,
-        exception instanceof Error ? exception.stack : String(exception),
-      );
+    switch (true) {
+      case statusCode >= 500:
+        this.logger.error(
+          `[${request.method}] ${request.url} -> ${statusCode}`,
+          exception instanceof Error ? exception.stack : String(exception),
+        );
+        break;
+      default:
+        break;
     }
 
     // review: Formato uniforme exigido en la rúbrica del viernes para toda la API

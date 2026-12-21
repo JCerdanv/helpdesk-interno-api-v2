@@ -57,6 +57,7 @@ model User {
   comments        Comment[]
   ticketHistories TicketHistory[]
   notifications   Notification[]
+  refreshTokens   RefreshToken[]
   createdAt       DateTime           @default(now()) @onCreate(now())
   updatedAt       temporal.UpdatedAt
 
@@ -185,3 +186,19 @@ model Notification {
   @@index([createdAt])
   @@map("notifications")
 }
+
+// review: v2.1 · Tabla de Refresh Tokens con rotación, revocación y control de inactividad por rol
+model RefreshToken {
+  id        String    @id @onCreate(uuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now()) @onCreate(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
