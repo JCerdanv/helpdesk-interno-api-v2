@@ -9,7 +9,7 @@ export class AppService {
     process.env['ENABLE_SWAGGER_CUSTOM_UX'] !== 'false';
 
   getHello(): string {
-    return 'Help Desk Interno API v2.1 operativa';
+    return 'Help Desk Interno API v2.2 operativa';
   }
 
   getSwaggerUxStatus() {

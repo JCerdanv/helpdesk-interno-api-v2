@@ -66,38 +66,82 @@ export const swaggerCustomJsStr = `
     }
   }
 
-  // review: Mejora UX en Swagger UI: fija Server response (1) -> Request URL (2) -> Curl (3) -> Responses (4) y compacta cajas JSON cortas
+
+
+
+
+  // v2.2 · Ordena visualización en vivo (Body -> URL -> Headers & Duration -> Curl -> Responses) y restaura modo nativo si swaggerUxEnabled === false
   function injectSwaggerUxStyles() {
-    if (!document.getElementById('custom-swagger-ux-styles')) {
+    const existingStyle = document.getElementById('custom-swagger-ux-styles');
+
+    switch (swaggerUxEnabled) {
+      case false: {
+        // v2.2 · Modo nativo: elimina estilos personalizados y devuelve Response headers / Request duration a su celda original
+        if (existingStyle) existingStyle.remove();
+
+        document.querySelectorAll('.custom-live-wrapper').forEach((wrapper) => {
+          const descCell = wrapper.querySelector(
+            'table.live-responses-table td.response-col_description',
+          );
+          const metaBox = wrapper.querySelector('.custom-extracted-meta');
+
+          if (descCell && metaBox) {
+            Array.from(metaBox.children).forEach((node) => {
+              descCell.appendChild(node);
+            });
+            metaBox.remove();
+          }
+
+          wrapper.classList.remove('custom-live-wrapper');
+          Array.from(wrapper.children).forEach((child) => {
+            child.classList.remove(
+              'custom-order-server',
+              'custom-order-url',
+              'custom-order-headers',
+              'custom-order-curl',
+              'custom-order-other',
+            );
+          });
+        });
+
+        document
+          .querySelectorAll('textarea.body-param__text, .body-param textarea')
+          .forEach((textarea) => {
+            textarea.style.removeProperty('min-height');
+            textarea.style.removeProperty('height');
+          });
+        return;
+      }
+
+      default:
+        break;
+    }
+
+    if (!existingStyle) {
       const style = document.createElement('style');
       style.id = 'custom-swagger-ux-styles';
       style.textContent = [
         '.swagger-ui .topbar { position: sticky !important; top: 0 !important; z-index: 1000 !important; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35) !important; }',
-
+        // v2.2 · Oculta el buscador nativo de Swagger solo mientras las mejoras UX están activas
+        '.swagger-ui .filter-container { display: none !important; }',
         '.custom-live-wrapper { display: flex !important; flex-direction: column !important; }',
         '.custom-live-wrapper > .custom-order-server { order: 1 !important; }',
         '.custom-live-wrapper > .custom-order-url { order: 2 !important; }',
-        '.custom-live-wrapper > .custom-order-curl { order: 3 !important; }',
-        '.custom-live-wrapper > .custom-order-other { order: 4 !important; }',
+        '.custom-live-wrapper > .custom-order-headers { order: 3 !important; }',
+        '.custom-live-wrapper > .custom-order-curl { order: 4 !important; }',
+        '.custom-live-wrapper > .custom-order-other { order: 5 !important; }',
         '.swagger-ui textarea.body-param__text, .swagger-ui .body-param textarea { min-height: 92px !important; }',
       ].join('\\n');
       document.head.appendChild(style);
     }
 
     document.querySelectorAll('table.live-responses-table').forEach((liveTable) => {
+      // v2.2 · Busca el ancestro inmediato que contiene Curl, Request URL y Server response
       let wrapper = liveTable.parentElement;
       while (wrapper && wrapper !== document.body) {
-        const directHeadings = Array.from(wrapper.children)
-          .map((c) =>
-            c.tagName === 'H4'
-              ? c.textContent?.trim()
-              : c.querySelector('h4')?.textContent?.trim(),
-          )
-          .filter(Boolean);
-
         if (
-          directHeadings.includes('Curl') &&
-          directHeadings.includes('Server response')
+          wrapper.querySelector('.curl-command') &&
+          wrapper.querySelector('.request-url')
         ) {
           break;
         }
@@ -107,7 +151,37 @@ export const swaggerCustomJsStr = `
       if (!wrapper || wrapper === document.body) return;
       wrapper.classList.add('custom-live-wrapper');
 
+      // v2.2 · Extrae cada <h5> (Response headers / Request duration) junto con su bloque <pre> hermano tras Request URL
+      const descCell = liveTable.querySelector('td.response-col_description');
+      if (descCell && !wrapper.querySelector('.custom-extracted-meta')) {
+        const metaBox = document.createElement('div');
+        metaBox.className = 'custom-extracted-meta custom-order-headers';
+
+        descCell.querySelectorAll('h5').forEach((h5) => {
+          const title = (h5.textContent || '').trim().toLowerCase();
+          switch (title) {
+            case 'response headers':
+            case 'request duration': {
+              const siblingContent = h5.nextElementSibling;
+              metaBox.appendChild(h5);
+              if (siblingContent && siblingContent.tagName !== 'H5') {
+                metaBox.appendChild(siblingContent);
+              }
+              break;
+            }
+            default:
+              break;
+          }
+        });
+
+        if (metaBox.children.length > 0) {
+          wrapper.appendChild(metaBox);
+        }
+      }
+
       Array.from(wrapper.children).forEach((child) => {
+        if (child.classList.contains('custom-order-headers')) return;
+
         const h4Text =
           child.tagName === 'H4'
             ? child.textContent?.trim() || ''
@@ -137,25 +211,38 @@ export const swaggerCustomJsStr = `
     });
   }
 
-  // review: Reduce la altura de la caja negra Request body cuando el JSON tiene pocas líneas
+
+
+
+
+
+
+    // review: Reduce la altura de la caja negra Request body cuando el JSON tiene pocas líneas
   function compactShortRequestBodies() {
+    // v2.2 · Respeta el modo nativo si el ADMIN desactivó las mejoras UX
+    if (!swaggerUxEnabled) return;
+
     document
       .querySelectorAll('textarea.body-param__text, .body-param textarea')
       .forEach((textarea) => {
         const updateHeight = () => {
+          if (!swaggerUxEnabled) return;
           const lines = (textarea.value || '').split('\\n').length;
           const contentHeight = Math.max(88, lines * 20 + 24);
 
-          if (contentHeight < 260) {
-            textarea.style.setProperty('min-height', 'unset', 'important');
-            textarea.style.setProperty('height', contentHeight + 'px', 'important');
-          } else {
-            textarea.style.setProperty('min-height', '260px', 'important');
-            textarea.style.setProperty(
-              'height',
-              Math.min(420, contentHeight) + 'px',
-              'important',
-            );
+          switch (contentHeight < 260) {
+            case true:
+              textarea.style.setProperty('min-height', 'unset', 'important');
+              textarea.style.setProperty('height', contentHeight + 'px', 'important');
+              break;
+            default:
+              textarea.style.setProperty('min-height', '260px', 'important');
+              textarea.style.setProperty(
+                'height',
+                Math.min(420, contentHeight) + 'px',
+                'important',
+              );
+              break;
           }
         };
 
@@ -168,10 +255,19 @@ export const swaggerCustomJsStr = `
       });
   }
 
-  
+
+
+
+
+
+
+
 
   // review: Renderiza una vista previa en tabla HTML cuando la respuesta es un CSV (ej. productividad-personal.csv) conservando el botón Download file
   function renderCsvPreviewInSwagger() {
+    // v2.2 · Respeta el modo nativo si el ADMIN desactivó las mejoras UX
+    if (!swaggerUxEnabled) return;
+
     document
       .querySelectorAll('table.live-responses-table .response-col_description')
       .forEach((cell) => {
@@ -186,6 +282,7 @@ export const swaggerCustomJsStr = `
         fetch(downloadLink.href)
           .then((res) => res.text())
           .then((csvText) => {
+            if (!swaggerUxEnabled) return;
             const lines = csvText
               .replace(/^\\uFEFF/, '')
               .split(/\\r?\\n/)
@@ -193,8 +290,14 @@ export const swaggerCustomJsStr = `
             if (lines.length < 2 || !lines[0].includes(';')) return;
 
             const wrapper = document.createElement('div');
+            wrapper.className = 'helpdesk-csv-preview';
             wrapper.style.cssText =
               'margin:10px 0;overflow-x:auto;border:1px solid #334155;border-radius:8px;background:#0f172a;padding:10px;';
+
+
+
+
+
 
             const title = document.createElement('div');
             title.innerText =
@@ -242,13 +345,17 @@ export const swaggerCustomJsStr = `
 
 
   
-  // review: Filtra visualmente los endpoints según el rol activo [ADMIN], [ADMIN, AGENTE], [EMPLEADO], [AUTENTICADO]
+  // v2.2 · Estado del filtro de texto para el buscador instantáneo de endpoints (Ctrl + K)
+  let currentSearchQuery = '';
+
+  // review: Filtra visualmente los endpoints según el rol activo y el texto de búsqueda (v2.2)
   function filterSwaggerByRole(role) {
     const sections = document.querySelectorAll('.opblock-tag-section');
+    const query = currentSearchQuery.trim().toLowerCase();
 
     sections.forEach((section) => {
       switch (true) {
-        case !swaggerUxEnabled || role === 'ADMIN':
+        case !swaggerUxEnabled:
           section.style.display = '';
           section.querySelectorAll('.opblock').forEach((op) => {
             op.style.display = '';
@@ -284,29 +391,49 @@ export const swaggerCustomJsStr = `
             break;
         }
 
-        let hideOp = false;
+        let hideByRole = false;
         switch (roleTag) {
           case 'ADMIN':
-            hideOp = role !== 'ADMIN';
+            hideByRole = role !== 'ADMIN';
             break;
           case 'ADMIN, AGENTE':
-            hideOp = role !== 'ADMIN' && role !== 'AGENTE';
+            hideByRole = role !== 'ADMIN' && role !== 'AGENTE';
             break;
           case 'EMPLEADO':
-            hideOp = role !== 'EMPLEADO';
+            hideByRole = role !== 'EMPLEADO';
             break;
           case 'ADMIN, AGENTE, EMPLEADO':
           case 'AUTENTICADO':
-            hideOp = !role;
+            hideByRole = !role;
             break;
           case 'PÚBLICO':
-            hideOp = false;
+            hideByRole = false;
             break;
           default:
-            hideOp = !role && hasAuthLock;
+            hideByRole = !role && hasAuthLock;
             break;
         }
 
+        // v2.2 · Evaluación de coincidencia por texto (método, ruta o resumen)
+        let hideBySearch = false;
+        switch (query.length > 0) {
+          case true: {
+            const methodText = (
+              op.querySelector('.opblock-summary-method')?.textContent || ''
+            ).toLowerCase();
+            const pathText = (
+              op.querySelector('.opblock-summary-path')?.textContent || ''
+            ).toLowerCase();
+            const haystack = methodText + ' ' + pathText + ' ' + rawDesc.toLowerCase();
+            hideBySearch = !haystack.includes(query);
+            break;
+          }
+          default:
+            hideBySearch = false;
+            break;
+        }
+
+        const hideOp = hideByRole || hideBySearch;
         op.style.display = hideOp ? 'none' : '';
         if (!hideOp) visibleOpsCount++;
       });
@@ -324,9 +451,6 @@ export const swaggerCustomJsStr = `
 
 
 
-
-
-
   // Intercepta fetch para capturar access_token en /auth/login e inyectar el Bearer activo
   // review: v2.1 · Política de inactividad por rol leída desde GET /api/auth/session-policy (fuente única en .env)
   let sessionPolicyCache = {
@@ -339,9 +463,13 @@ export const swaggerCustomJsStr = `
 
 
 
-
-    // review: v2.1 · Interruptor maestro de mejoras UX controlado desde .env y endpoint PATCH /api/swagger-ux
+  // review: v2.1 · Interruptor maestro de mejoras UX controlado desde .env y endpoint PATCH /api/swagger-ux
   let swaggerUxEnabled = true;
+
+
+
+  // Intercepta fetch para capturar access_token + refresh_token en /auth/login e inyectar el Bearer activo
+  const originalFetch = window.fetch.bind(window);
 
   async function syncSwaggerUxFlag() {
     try {
@@ -360,11 +488,28 @@ export const swaggerCustomJsStr = `
           if (execPill) execPill.style.display = 'none';
           if (opsPill) opsPill.style.display = 'none';
           if (idleBadge) idleBadge.style.display = 'none';
-          filterSwaggerByRole('ADMIN'); // Muestra todos los endpoints nativos sin filtrar
+
+          // v2.2 · Reversión completa al modo nativo: elimina selectores de agentes y vistas previas CSV
+          document
+            .querySelectorAll('.helpdesk-agent-picker, .helpdesk-csv-preview')
+            .forEach((el) => el.remove());
+          document
+            .querySelectorAll('[data-csv-rendered="true"]')
+            .forEach((cell) => delete cell.dataset.csvRendered);
+
+          injectSwaggerUxStyles();
+          filterSwaggerByRole('ADMIN');
           break;
-        default:
+        default: {
+          const active = getActiveSession();
+          injectSwaggerUxStyles();
+          renderCsvPreviewInSwagger();
+          enhanceAdminAssignSelector();
+          filterSwaggerByRole(active ? active.role : null);
           break;
+        }
       }
+
     } catch {}
   }
 
@@ -392,8 +537,7 @@ export const swaggerCustomJsStr = `
     return Date.now() - lastHumanActivityAt < getMaxIdleMsForRole(role);
   }
 
-  // Intercepta fetch para capturar access_token + refresh_token en /auth/login e inyectar el Bearer activo
-  const originalFetch = window.fetch.bind(window);
+
 
   async function loadSessionPolicyFromApi() {
     try {
@@ -502,9 +646,14 @@ export const swaggerCustomJsStr = `
           saveSessionsVault(vault);
           setCurrentUserId(data.user.id);
           applySwaggerAuth(data.access_token);
-        }
+          // v2.2 · Colapsa el formulario de login tras autenticarse correctamente
+          if (swaggerUxEnabled) {
+            setTimeout(collapseLoginEndpoints, 150);
+          }
+        }   // (cierra if (data && data.access_token && data.user))
       } catch {}
     }
+
 
     if (url.includes('/tasks') && response.ok) {
       try {
@@ -528,6 +677,28 @@ export const swaggerCustomJsStr = `
 
     return response;
   };
+
+
+  // v2.2 · Minimiza (colapsa) todos los endpoints abiertos en Swagger al cerrar sesión o expirar por inactividad
+  function collapseAllOpenEndpoints() {
+    document
+      .querySelectorAll('.opblock.is-open .opblock-summary')
+      .forEach((summary) => summary.click());
+  }
+
+
+    // v2.2 · Colapsa automáticamente los endpoints de /auth/login tras iniciar sesión con éxito
+  function collapseLoginEndpoints() {
+    document.querySelectorAll('.opblock.is-open').forEach((op) => {
+      const pathText = (
+        op.querySelector('.opblock-summary-path')?.textContent || ''
+      ).trim();
+      if (pathText.endsWith('/auth/login')) {
+        op.querySelector('.opblock-summary')?.click();
+      }
+    });
+  }
+
 
 
   function mountSessionToolbar() {
@@ -608,7 +779,10 @@ export const swaggerCustomJsStr = `
       }
       setCurrentUserId('');
       applySwaggerAuth('');
+      // v2.2 · Colapsa todos los endpoints abiertos al salir manualmente
+      collapseAllOpenEndpoints();
     });
+
 
 
     bar.appendChild(statusBadge);
@@ -677,14 +851,15 @@ export const swaggerCustomJsStr = `
 
     // review: Observador DOM que aplica mejoras UX, compacta cajas JSON, autocompleta /users/me y renderiza CSV
     const uiObserver = new MutationObserver(() => {
-
-     injectSwaggerUxStyles();
-     compactShortRequestBodies();
-     prefillUpdateMyProfileBody();
-     enhanceAdminAssignSelector();
-     renderCsvPreviewInSwagger();
-
+      // v2.2 · Asegura que la barra de búsqueda Ctrl + K se monte aunque Swagger renderice tarde
+      mountQuickEndpointSearchBar();
+      injectSwaggerUxStyles();
+      compactShortRequestBodies();
+      prefillUpdateMyProfileBody();
+      enhanceAdminAssignSelector();
+      renderCsvPreviewInSwagger();
     });
+
     uiObserver.observe(document.body, { childList: true, subtree: true });
 
     let lastVaultSignature = '';
@@ -1083,10 +1258,10 @@ export const swaggerCustomJsStr = `
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
       if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
-        const maxX = Math.max(0, window.innerWidth - 120);
-        const maxY = Math.max(0, window.innerHeight - 60);
-        el.style.left = Math.min(maxX, Math.max(0, saved.left)) + 'px';
-        el.style.top = Math.min(maxY, Math.max(0, saved.top)) + 'px';
+        const maxX = Math.max(0, window.innerWidth - 380);
+        const maxY = Math.max(0, window.innerHeight - 140);
+        el.style.left = Math.min(maxX, Math.max(12, saved.left)) + 'px';
+        el.style.top = Math.min(maxY, Math.max(12, saved.top)) + 'px';
         el.style.right = 'auto';
         el.style.bottom = 'auto';
       }
@@ -1225,7 +1400,11 @@ export const swaggerCustomJsStr = `
             ? '/api/tasks?assigneeId=' + encodeURIComponent(active.userId) + '&limit=50'
             : '/api/tasks?limit=50';
 
-        const [tasksRes, notifRes] = await Promise.all([
+          // Antes (Promise.all): Si tenías 3 navegadores abiertos, al mismo instante podían dispararse 
+          // hasta 6 consultas paralelas contra el pooler de Supabase (port 6543), 
+          // agotando las conexiones disponibles.
+          
+/*        const [tasksRes, notifRes] = await Promise.all([
           originalFetch(tasksUrl, {
             headers: { Authorization: 'Bearer ' + active.token },
           }),
@@ -1235,6 +1414,22 @@ export const swaggerCustomJsStr = `
         ]);
 
         if (!tasksRes.ok || !notifRes.ok) return;
+*/
+        // Ahora (secuencial): Cada navegador pide primero /api/tasks, 
+        // libera esa conexión en milisegundos y recién después 
+        // pide /api/notifications?onlyUnread=true, reduciendo a la mitad 
+        // la presión concurrente sobre PostgreSQL.
+
+        const tasksRes = await originalFetch(tasksUrl, {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (!tasksRes.ok) return;
+
+        const notifRes = await originalFetch('/api/notifications?onlyUnread=true', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (!notifRes.ok) return;
+
 
         const tasksPayload = await tasksRes.json();
         const unreadNotifs = await notifRes.json();
@@ -1499,6 +1694,9 @@ export const swaggerCustomJsStr = `
           badge.style.borderColor = '#ef4444';
           badge.innerText = '🔒 Cerrada por inactividad';
 
+          // v2.2 · Colapsa todos los endpoints abiertos al expirar por inactividad
+          collapseAllOpenEndpoints();
+
           const vault = getSessionsVault();
           const current = vault[active.userId];
           if (current?.refreshToken) {
@@ -1533,7 +1731,151 @@ export const swaggerCustomJsStr = `
   }
 
 
+
+
+
+
+  // v2.2 · Barra superior de búsqueda instantánea de endpoints con atajo de teclado Ctrl + K y Escape
+  function mountQuickEndpointSearchBar() {
+    if (document.getElementById('helpdesk-quick-search-wrap')) return;
+
+    const anchor =
+      document.querySelector('.swagger-ui .information-container') ||
+      document.querySelector('.swagger-ui .scheme-container') ||
+      document.querySelector('.swagger-ui .opblock-tag-section');
+    if (!anchor || !anchor.parentElement) return;
+
+
+    const wrap = document.createElement('div');
+    wrap.id = 'helpdesk-quick-search-wrap';
+    wrap.className = 'wrapper';
+    wrap.style.cssText = [
+      'margin:12px auto 6px auto',
+      'padding:10px 14px',
+      'background:#0f172a',
+      'border:1px solid #334155',
+      'border-radius:10px',
+      'display:flex',
+      'align-items:center',
+      'gap:10px',
+      'box-shadow:0 4px 14px rgba(0,0,0,0.25)',
+    ].join(';');
+
+    const icon = document.createElement('span');
+    icon.innerText = '🔍';
+    icon.style.cssText = 'font-size:15px;';
+
+    const input = document.createElement('input');
+    input.id = 'helpdesk-quick-search-input';
+    input.type = 'text';
+    input.placeholder =
+      'Filtrar endpoints por ruta, método o palabra clave (ej. tickets, online, refresh, metrics)... [Ctrl + K]';
+    input.style.cssText = [
+      'flex:1',
+      'background:#1e293b',
+      'color:#f8fafc',
+      'border:1px solid #475569',
+      'border-radius:6px',
+      'padding:7px 12px',
+      'font-size:13px',
+      'outline:none',
+    ].join(';');
+
+    const countBadge = document.createElement('span');
+    countBadge.id = 'helpdesk-quick-search-count';
+    countBadge.style.cssText =
+      'font-size:11px;color:#94a3b8;font-weight:600;white-space:nowrap;';
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.innerText = 'Limpiar (Esc)';
+    clearBtn.style.cssText = [
+      'display:none',
+      'background:#334155',
+      'color:#f8fafc',
+      'border:none',
+      'border-radius:6px',
+      'padding:6px 10px',
+      'font-size:11px',
+      'font-weight:600',
+      'cursor:pointer',
+    ].join(';');
+
+    const applySearchFilter = () => {
+      currentSearchQuery = input.value || '';
+      clearBtn.style.display = currentSearchQuery.trim() ? 'inline-block' : 'none';
+
+      const active = getActiveSession();
+      filterSwaggerByRole(active ? active.role : null);
+
+      const visibleOps = Array.from(document.querySelectorAll('.opblock')).filter(
+        (op) => op.style.display !== 'none',
+      ).length;
+      countBadge.innerText = currentSearchQuery.trim()
+        ? visibleOps + ' coincidencias'
+        : '';
+    };
+
+    input.addEventListener('input', applySearchFilter);
+
+    clearBtn.addEventListener('click', () => {
+      input.value = '';
+      applySearchFilter();
+      input.focus();
+    });
+
+    // v2.2 · Atajos de teclado Ctrl + K para enfocar y Escape para limpiar
+    window.addEventListener('keydown', (e) => {
+      if (!swaggerUxEnabled) return;
+
+      switch (true) {
+        case (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k':
+          e.preventDefault();
+          input.focus();
+          input.select();
+          break;
+        case e.key === 'Escape' && document.activeElement === input:
+          input.value = '';
+          applySearchFilter();
+          input.blur();
+          break;
+        default:
+          break;
+      }
+    });
+
+    wrap.appendChild(icon);
+    wrap.appendChild(input);
+    wrap.appendChild(countBadge);
+    wrap.appendChild(clearBtn);
+
+    anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
+
+
+    // v2.2 · Sincroniza visibilidad con el interruptor maestro PATCH /api/swagger-ux
+    setInterval(() => {
+      switch (swaggerUxEnabled) {
+        case false:
+          wrap.style.display = 'none';
+          if (currentSearchQuery) {
+            input.value = '';
+            currentSearchQuery = '';
+          }
+          break;
+        default:
+          wrap.style.display = 'flex';
+          break;
+      }
+    }, 1000);
+  }
+
+
+
+
   
+
+
+
 
   window.addEventListener('load', () => {
     setTimeout(() => {
@@ -1541,6 +1883,7 @@ export const swaggerCustomJsStr = `
       setInterval(syncSwaggerUxFlag, 15_000);
       loadSessionPolicyFromApi();
       mountSessionToolbar();
+      mountQuickEndpointSearchBar();
       mountIdleCountdownIndicator();
       mountExecutivePresencePill();
       mountOperationalAlertsPill();
@@ -1555,5 +1898,6 @@ export const swaggerCustomJsStr = `
       }
     }, 300);
   });
+
 })();
 `;

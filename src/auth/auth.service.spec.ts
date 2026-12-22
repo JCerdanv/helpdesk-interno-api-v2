@@ -20,10 +20,19 @@ describe('AuthService', () => {
   let createUser: ReturnType<typeof vi.fn>;
   let updateUser: ReturnType<typeof vi.fn>;
   let whereUser: ReturnType<typeof vi.fn>;
+  let findRefreshToken: ReturnType<typeof vi.fn>;
+  let createRefreshToken: ReturnType<typeof vi.fn>;
+  let updateRefreshToken: ReturnType<typeof vi.fn>;
+  let whereRefreshToken: ReturnType<typeof vi.fn>;
   let signAsync: ReturnType<typeof vi.fn>;
   let userModel: {
     select: ReturnType<typeof vi.fn>;
     where: ReturnType<typeof vi.fn>;
+  };
+  let refreshTokenModel: {
+    select: ReturnType<typeof vi.fn>;
+    where: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(async () => {
@@ -52,12 +61,43 @@ describe('AuthService', () => {
       where: whereUser,
     };
 
+    findRefreshToken = vi.fn().mockResolvedValue(null);
+    createRefreshToken = vi.fn().mockResolvedValue({ id: 'rt-id' });
+    updateRefreshToken = vi.fn().mockResolvedValue({});
+    whereRefreshToken = vi.fn().mockReturnValue({
+      first: findRefreshToken,
+      update: updateRefreshToken,
+      where: vi.fn().mockReturnValue({ update: updateRefreshToken }),
+    });
+    refreshTokenModel = {
+      select: vi.fn().mockReturnValue({
+        where: whereRefreshToken,
+      }),
+      where: whereRefreshToken,
+      create: createRefreshToken,
+    };
+
+    const ormMock = {
+      public: {
+        User: userModel,
+        RefreshToken: refreshTokenModel,
+      },
+    };
+
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
         {
           provide: PrismaService,
-          useValue: { orm: { public: { User: userModel } } },
+          useValue: {
+            orm: ormMock,
+            client: {
+              transaction: vi.fn(
+                async (cb: (tx: { orm: typeof ormMock }) => Promise<unknown>) =>
+                  cb({ orm: ormMock }),
+              ),
+            },
+          },
         },
         {
           provide: JwtService,
@@ -102,6 +142,8 @@ describe('AuthService', () => {
     expect(createUser).not.toHaveBeenCalled();
   });
 
+  
+
   it('rejects passwords longer than bcrypt supports before querying the database', async () => {
     await expect(
       service.register({
@@ -129,7 +171,7 @@ describe('AuthService', () => {
     ).rejects.toThrow('El correo electrónico ya está registrado.');
   });
 
-  it('issues a JWT only after verifying the stored password', async () => {
+  it('issues an access_token and refresh_token pair after verifying the stored password', async () => {
     const password = await bcrypt.hash('ClaveSegura123', 10);
     findUser.mockResolvedValue({
       id: 'admin-id',
@@ -142,13 +184,18 @@ describe('AuthService', () => {
       deletedAt: null,
     });
 
-    await expect(
-      service.login({
+    const result = await service.login(
+      {
         ecorreo: 'ADMIN@HELPDESK.LOCAL',
         password: 'ClaveSegura123',
-      }),
-    ).resolves.toEqual({
+      },
+      'Vitest-Agent/1.0',
+    );
+
+    expect(result).toEqual({
       access_token: 'signed-jwt-token',
+      refresh_token: expect.any(String),
+      idleTimeoutMinutes: 5,
       user: {
         id: 'admin-id',
         name: 'Roberto Admin',
@@ -156,6 +203,7 @@ describe('AuthService', () => {
         role: 'ADMIN',
       },
     });
+    expect(createRefreshToken).toHaveBeenCalledTimes(1);
     expect(signAsync).toHaveBeenCalledWith({
       sub: 'admin-id',
       ecorreo: 'admin@helpdesk.local',
@@ -174,5 +222,21 @@ describe('AuthService', () => {
       'El correo electrónico o la contraseña no son correctos.',
     );
     expect(signAsync).not.toHaveBeenCalled();
+  });
+
+  it('revokes refresh token and clears lastSeenAt on logout', async () => {
+    findRefreshToken.mockResolvedValue({
+      id: 'rt-1',
+      userId: 'agente-id',
+      revokedAt: null,
+    });
+
+    const result = await service.logout('raw-refresh-token-value');
+
+    expect(result).toEqual({ message: 'Sesión cerrada correctamente.' });
+    expect(updateRefreshToken).toHaveBeenCalledWith({
+      revokedAt: expect.any(Date),
+    });
+    expect(updateUser).toHaveBeenCalledWith({ lastSeenAt: null });
   });
 });

@@ -155,7 +155,8 @@ async function main() {
     userMap.set(u.key, existing);
   }
 
-  // review: 3. Catálogo de 7 categorías (6 con tickets + 1 con 0 tickets para validar métricas US-17)
+
+  // review: 3. Catálogo de 8 categorías (6 técnicas con tickets + 1 con 0 tickets + 1 de comunicación interna para validar métricas US-17)
   const categoriesSpec = [
     {
       name: 'Soporte Técnico',
@@ -198,6 +199,12 @@ async function main() {
       slug: 'telefonia-ip',
       description: 'Anexos VoIP y centrales telefónicas (categoría sin tickets para validar conteo 0).',
       color: '#64748B',
+    },
+    {
+      name: 'Comunicación Interna',
+      slug: 'comunicacion-interna',
+      description: 'Coordinación rápida, avisos operativos y seguimiento interno entre Administración, Agentes y Colaboradores.',
+      color: '#6366F1',
     },
   ];
 
@@ -1143,7 +1150,7 @@ async function main() {
   }
 
   // console.log('Seed finalizado: 8 usuarios, 7 categorías y 26 tickets (TCK-0001 a TCK-0026) creados con éxito.');
-  console.log('Seed finalizado: 8 usuarios, 7 categorías y 45 tickets (TCK-0001 a TCK-0045) creados con éxito.');
+  console.log('Seed finalizado: 8 usuarios, 8 categorías y 45 tickets (TCK-0001 a TCK-0045) creados con éxito.');
 }
 
 main()

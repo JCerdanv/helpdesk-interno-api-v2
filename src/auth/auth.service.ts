@@ -314,19 +314,29 @@ export class AuthService {
     );
   }
 
-  // review: v2.1 · Cierra la sesión actual revocando el refresh token entregado
+  // review: v2.1 · Cierra la sesión actual revocando el refresh token y limpiando lastSeenAt para salir de /api/users/online al instante
   async logout(rawRefreshToken: string) {
     const tokenHash = hashRefreshToken(rawRefreshToken);
     const stored = await this.prisma.orm.public.RefreshToken.select(
       'id',
+      'userId',
       'revokedAt',
     )
       .where({ tokenHash })
       .first();
 
-    if (stored && stored.revokedAt === null) {
-      await this.prisma.orm.public.RefreshToken.where({ id: stored.id }).update({
-        revokedAt: new Date(),
+    if (stored) {
+      await this.prisma.client.transaction(async (tx) => {
+        if (stored.revokedAt === null) {
+          await tx.orm.public.RefreshToken.where({ id: stored.id }).update({
+            revokedAt: new Date(),
+          });
+        }
+
+        // review: Limpia lastSeenAt para que el usuario deje de aparecer en la pastilla "Personal en línea" al instante
+        await tx.orm.public.User.where({ id: stored.userId }).update({
+          lastSeenAt: null,
+        });
       });
     }
 
@@ -347,19 +357,22 @@ export class AuthService {
     }
 
     const now = new Date();
-    await this.prisma.orm.public.RefreshToken.where((f) =>
-      f.userId.eq(userId),
-    )
-      .where((f) => f.revokedAt.isNull())
-      .update({ revokedAt: now });
+    await this.prisma.client.transaction(async (tx) => {
+      await tx.orm.public.RefreshToken.where((f) =>
+        f.userId.eq(userId),
+      )
+        .where((f) => f.revokedAt.isNull())
+        .update({ revokedAt: now });
 
-    await this.prisma.orm.public.User.where({ id: userId }).update({
-      tokenVersion: user.tokenVersion + 1,
+      await tx.orm.public.User.where({ id: userId }).update({
+        tokenVersion: user.tokenVersion + 1,
+        lastSeenAt: null,
+      });
     });
 
     return {
       message:
-      'Todas las sesiones activas fueron revocadas correctamente en todos los dispositivos.',
+        'Todas las sesiones activas fueron revocadas correctamente en todos los dispositivos.',
     };
   }
 }
