@@ -36,17 +36,20 @@ export class TasksService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  // review: Registra cada evento crítico en ticket_histories para trazabilidad y reporte CSV
-  private async logHistory(params: {
-    ticketId: string;
-    actorId: string;
-    action: string;
-    field?: string;
-    oldValue?: string | null;
-    newValue?: string | null;
-    metadata?: Record<string, unknown>;
-  }) {
-    await this.prisma.orm.public.TicketHistory.create({
+  // review: Registra cada evento crítico en ticket_histories (soporta cliente transaccional tx.orm)
+  private async logHistory(
+    params: {
+      ticketId: string;
+      actorId: string;
+      action: string;
+      field?: string;
+      oldValue?: string | null;
+      newValue?: string | null;
+      metadata?: Record<string, unknown>;
+    },
+    ormClient: PrismaService['orm'] = this.prisma.orm,
+  ) {
+    await ormClient.public.TicketHistory.create({
       ticketId: params.ticketId,
       actorId: params.actorId,
       action: params.action,
@@ -84,7 +87,7 @@ export class TasksService {
     return Buffer.from('\uFEFF' + rows.join('\r\n'), 'utf8');
   }
 
-  // review: US-10 · Reportar una nueva incidencia (creatorId tomado exclusivamente del JWT y código atómico TCK-XXXX)
+  // review: US-10 · Reportar una nueva incidencia de forma 100% atómica (Ticket + código TCK-XXXX + TicketHistory)
   async create(dto: CreateTaskDto, user: AuthenticatedUser) {
     const category = await this.prisma.orm.public.Category.select(
       'id',
@@ -99,55 +102,62 @@ export class TasksService {
       throw new BadRequestException('La categoría seleccionada no existe o está inactiva.');
     }
 
-    // review: Inserta primero usando la secuencia atómica ticket_number de PostgreSQL para evitar colisiones
-    const inserted = await this.prisma.orm.public.Ticket.select('id', 'ticketNumber').create({
-      code: `TMP-${randomUUID().slice(0, 8)}`,
-      title: dto.title.trim(),
-      description: dto.description.trim(),
-      status: 'ABIERTO',
-      priority: dto.priority ?? 'MEDIA',
-      channel: dto.channel ?? 'WEB',
-      contactInfo: dto.contactInfo ?? null,
-      creatorId: user.id,
-      assigneeId: null,
-      categoryId: dto.categoryId,
-    });
+    // review: Transacción interactiva (todo o nada): evita tickets huérfanos con código TMP-* si falla un paso
+    const created = await this.prisma.client.transaction(async (tx) => {
+      const inserted = await tx.orm.public.Ticket.select('id', 'ticketNumber').create({
+        code: `TMP-${randomUUID().slice(0, 8)}`,
+        title: dto.title.trim(),
+        description: dto.description.trim(),
+        status: 'ABIERTO',
+        priority: dto.priority ?? 'MEDIA',
+        channel: dto.channel ?? 'WEB',
+        contactInfo: dto.contactInfo ?? null,
+        creatorId: user.id,
+        assigneeId: null,
+        categoryId: dto.categoryId,
+      });
 
-    const code = `TCK-${String(inserted.ticketNumber).padStart(4, '0')}`;
+      const code = `TCK-${String(inserted.ticketNumber).padStart(4, '0')}`;
 
-    const created = await this.prisma.orm.public.Ticket.select(
-      'id',
-      'ticketNumber',
-      'code',
-      'title',
-      'description',
-      'status',
-      'priority',
-      'channel',
-      'contactInfo',
-      'creatorId',
-      'assigneeId',
-      'categoryId',
-      'createdAt',
-      'updatedAt',
-    )
-      .where({ id: inserted.id })
-      .update({ code });
+      const ticket = await tx.orm.public.Ticket.select(
+        'id',
+        'ticketNumber',
+        'code',
+        'title',
+        'description',
+        'status',
+        'priority',
+        'channel',
+        'contactInfo',
+        'creatorId',
+        'assigneeId',
+        'categoryId',
+        'createdAt',
+        'updatedAt',
+      )
+        .where({ id: inserted.id })
+        .update({ code });
 
-    if (!created) {
-      throw new NotFoundException('No se pudo asignar el código correlativo al ticket.');
-    }
+      if (!ticket) {
+        throw new NotFoundException('No se pudo asignar el código correlativo al ticket.');
+      }
 
-    await this.logHistory({
-      ticketId: created.id,
-      actorId: user.id,
-      action: 'TICKET_CREATED',
-      newValue: 'ABIERTO',
-      metadata: {
-        actorRole: user.role,
-        channel: created.channel,
-        ticketNumber: created.ticketNumber,
-      },
+      await this.logHistory(
+        {
+          ticketId: ticket.id,
+          actorId: user.id,
+          action: 'TICKET_CREATED',
+          newValue: 'ABIERTO',
+          metadata: {
+            actorRole: user.role,
+            channel: ticket.channel,
+            ticketNumber: ticket.ticketNumber,
+          },
+        },
+        tx.orm as unknown as PrismaService['orm'],
+      );
+
+      return ticket;
     });
 
     return {
@@ -156,87 +166,69 @@ export class TasksService {
     };
   }
 
-  // review: US-11 y US-12 · EMPLEADO solo ve sus tickets; ADMIN y AGENTE ven todos con filtros y paginación SQL real
+  // review: US-11 y US-12 · EMPLEADO solo ve sus tickets; ADMIN y AGENTE ven todos con filtros y paginación vía Prisma ORM
   async findAll(filters: FilterTasksDto, user: AuthenticatedUser) {
     const page = filters.page ?? 1;
     const limit = filters.limit ?? 10;
     const offset = (page - 1) * limit;
 
-    const conditions: string[] = ['"deletedAt" IS NULL'];
-    const params: unknown[] = [];
+    let baseQuery = this.prisma.orm.public.Ticket.select(
+      'id',
+      'code',
+      'title',
+      'status',
+      'priority',
+      'channel',
+      'contactInfo',
+      'creatorId',
+      'assigneeId',
+      'categoryId',
+      'firstResponseAt',
+      'resolvedAt',
+      'closedAt',
+      'rating',
+      'createdAt',
+      'updatedAt',
+    ).where((f) => f.deletedAt.isNull());
 
-    switch (user.role) {
-      case 'EMPLEADO':
-        params.push(user.id);
-        conditions.push(`"creatorId" = $${params.length}`);
-        break;
-      case 'ADMIN':
-      case 'AGENTE':
-        if (filters.assigneeId) {
-          params.push(filters.assigneeId);
-          conditions.push(`"assigneeId" = $${params.length}`);
-        }
-        break;
+    if (user.role === 'EMPLEADO') {
+      baseQuery = baseQuery.where((f) => f.creatorId.eq(user.id));
+    } else if (filters.assigneeId) {
+      baseQuery = baseQuery.where((f) => f.assigneeId.eq(filters.assigneeId!));
     }
 
     if (filters.status) {
-      params.push(filters.status);
-      conditions.push(`status = $${params.length}`);
+      baseQuery = baseQuery.where((f) => f.status.eq(filters.status!));
     }
     if (filters.priority) {
-      params.push(filters.priority);
-      conditions.push(`priority = $${params.length}`);
+      baseQuery = baseQuery.where((f) => f.priority.eq(filters.priority!));
     }
     if (filters.categoryId) {
-      params.push(filters.categoryId);
-      conditions.push(`"categoryId" = $${params.length}`);
+      baseQuery = baseQuery.where((f) => f.categoryId.eq(filters.categoryId!));
     }
 
-    const whereClause = conditions.join(' AND ');
+    // review: Ejecuta conteo total y página solicitada reutilizando el pool de Prisma sin abrir conexiones pg.Client por petición
+    const [matchingIds, rows] = await Promise.all([
+      baseQuery.select('id').all(),
+      baseQuery
+        .orderBy((f) => f.createdAt.desc())
+        .limit(limit)
+        .offset(offset)
+        .all(),
+    ]);
 
-    const { Client } = await import('pg');
-    const databaseUrl = process.env['DATABASE_URL']!;
-    const isSupabase = databaseUrl.includes('supabase.com');
-    const pgClient = new Client({
-      connectionString: databaseUrl,
-      ...(isSupabase ? { ssl: { rejectUnauthorized: false } } : {}),
-    });
-    await pgClient.connect();
+    const total = matchingIds.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
 
-    try {
-      const countSql = `SELECT COUNT(*)::int AS total FROM tickets WHERE ${whereClause}`;
-      const dataParams = [...params, limit, offset];
-      const dataSql = `
-        SELECT
-          id, code, title, status, priority, channel, "contactInfo",
-          "creatorId", "assigneeId", "categoryId", "firstResponseAt",
-          "resolvedAt", "closedAt", rating, "createdAt", "updatedAt"
-        FROM tickets
-        WHERE ${whereClause}
-        ORDER BY "createdAt" DESC
-        LIMIT $${params.length + 1} OFFSET $${params.length + 2}
-      `;
-
-      const [countRes, dataRes] = await Promise.all([
-        pgClient.query<{ total: number }>(countSql, params),
-        pgClient.query(dataSql, dataParams),
-      ]);
-
-      const total = Number(countRes.rows[0]?.total ?? 0);
-      const totalPages = Math.max(1, Math.ceil(total / limit));
-
-      return {
-        data: dataRes.rows,
-        meta: {
-          total,
-          page,
-          limit,
-          totalPages,
-        },
-      };
-    } finally {
-      await pgClient.end();
-    }
+    return {
+      data: rows,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages,
+      },
+    };
   }
 
   // review: US-11 y US-12 · Consulta detalle verificando propiedad (Ownership) para EMPLEADO
@@ -282,7 +274,7 @@ export class TasksService {
     };
   }
 
-  // review: US-14 · Asignar ticket exclusivamente a un usuario activo con rol AGENTE
+  // review: US-14 · Asignar ticket exclusivamente a un usuario activo con rol AGENTE de forma atómica
   async assign(id: string, dto: AssignTaskDto, actor: AuthenticatedUser) {
     const ticket = await this.findOne(id, actor);
 
@@ -323,30 +315,43 @@ export class TasksService {
 
     const shouldMoveToInProgress = ticket.status === 'ABIERTO';
 
-    const updated = await this.prisma.orm.public.Ticket.select(
-      'id',
-      'code',
-      'status',
-      'assigneeId',
-      'firstResponseAt',
-      'updatedAt',
-    )
-      .where({ id })
-      .update({
-        assigneeId: agent.id,
-        ...(shouldMoveToInProgress ? { status: 'EN_PROCESO' } : {}),
-      });
+    // review: Actualización del ticket y auditoría en ticket_histories dentro de una misma transacción
+    const updated = await this.prisma.client.transaction(async (tx) => {
+      const saved = await tx.orm.public.Ticket.select(
+        'id',
+        'code',
+        'status',
 
-    await this.logHistory({
-      ticketId: id,
-      actorId: actor.id,
-      action: 'TICKET_ASSIGNED',
-      field: 'assigneeId',
-      oldValue: ticket.assigneeId,
-      newValue: agent.id,
-      metadata: { actorRole: actor.role, agentName: agent.name },
+
+
+
+        'assigneeId',
+        'firstResponseAt',
+        'updatedAt',
+      )
+        .where({ id })
+        .update({
+          assigneeId: agent.id,
+          ...(shouldMoveToInProgress ? { status: 'EN_PROCESO' } : {}),
+        });
+
+      await this.logHistory(
+        {
+          ticketId: id,
+          actorId: actor.id,
+          action: 'TICKET_ASSIGNED',
+          field: 'assigneeId',
+          oldValue: ticket.assigneeId,
+          newValue: agent.id,
+          metadata: { actorRole: actor.role, agentName: agent.name },
+        },
+        tx.orm as unknown as PrismaService['orm'],
+      );
+
+      return saved;
     });
 
+    // review: Notificación desacoplada tras confirmar COMMIT en PostgreSQL
     await this.notifyUserSafe({
       userId: agent.id,
       ticketId: id,
@@ -361,7 +366,7 @@ export class TasksService {
     };
   }
 
-  // review: US-13 y US-19 · Cambiar estado validando máquina de estados, permisos y notificando al creador
+  // review: US-13 y US-19 · Cambiar estado de forma atómica (Ticket + TicketHistory) y notificar al creador
   async updateStatus(id: string, dto: UpdateTaskStatusDto, actor: AuthenticatedUser) {
     const ticket = await this.findOne(id, actor);
     const nextStatus = dto.status;
@@ -393,33 +398,42 @@ export class TasksService {
     }
 
     const now = new Date();
-    const updated = await this.prisma.orm.public.Ticket.select(
-      'id',
-      'code',
-      'status',
-      'firstResponseAt',
-      'resolvedAt',
-      'closedAt',
-      'updatedAt',
-    )
-      .where({ id })
-      .update({
-        status: nextStatus,
-        ...(nextStatus === 'RESUELTO' ? { resolvedAt: now } : {}),
-        ...(nextStatus === 'CERRADO' ? { closedAt: now } : {}),
-      });
 
-    await this.logHistory({
-      ticketId: id,
-      actorId: actor.id,
-      action: 'STATUS_CHANGED',
-      field: 'status',
-      oldValue: ticket.status,
-      newValue: nextStatus,
-      metadata: { actorRole: actor.role },
+    // review: Cambio de estado y registro en ticket_histories dentro de una misma transacción
+    const updated = await this.prisma.client.transaction(async (tx) => {
+      const saved = await tx.orm.public.Ticket.select(
+        'id',
+        'code',
+        'status',
+        'firstResponseAt',
+        'resolvedAt',
+        'closedAt',
+        'updatedAt',
+      )
+        .where({ id })
+        .update({
+          status: nextStatus,
+          ...(nextStatus === 'RESUELTO' ? { resolvedAt: now } : {}),
+          ...(nextStatus === 'CERRADO' ? { closedAt: now } : {}),
+        });
+
+      await this.logHistory(
+        {
+          ticketId: id,
+          actorId: actor.id,
+          action: 'STATUS_CHANGED',
+          field: 'status',
+          oldValue: ticket.status,
+          newValue: nextStatus,
+          metadata: { actorRole: actor.role },
+        },
+        tx.orm as unknown as PrismaService['orm'],
+      );
+
+      return saved;
     });
 
-    // review: US-19 · Aviso al creador del ticket cuando cambia su estado
+    // review: US-19 · Aviso al creador del ticket tras confirmar COMMIT en PostgreSQL
     if (ticket.creatorId !== actor.id) {
       await this.notifyUserSafe({
         userId: ticket.creatorId,
@@ -435,6 +449,16 @@ export class TasksService {
       ticket: updated,
     };
   }
+
+
+
+
+
+
+
+
+  
+
 
   // review: US-15 · Agregar comentario cronológico (bloqueado si está CERRADO) y registrar SLA firstResponseAt
   async addComment(id: string, dto: CreateCommentDto, actor: AuthenticatedUser) {
@@ -551,17 +575,23 @@ export class TasksService {
     };
   }
 
-  // review: Valor agregado · Plantillas de respuesta rápida listas para copiar y pegar por agentes
+  // review: Valor agregado · Plantillas de respuesta rápida listas para copiar y pegar por agentes (incluye coordinación interna)
   async getQuickReplies(id: string, user: AuthenticatedUser) {
     const ticket = await this.findOne(id, user);
-    const creator = await this.prisma.orm.public.User.select('name')
-      .where({ id: ticket.creatorId })
-      .first();
+    const [creator, category] = await Promise.all([
+      this.prisma.orm.public.User.select('name')
+        .where({ id: ticket.creatorId })
+        .first(),
+      this.prisma.orm.public.Category.select('name', 'slug')
+        .where({ id: ticket.categoryId })
+        .first(),
+    ]);
 
     const creatorName = creator?.name ?? 'Colaborador';
 
     return {
       ticketCode: ticket.code,
+      category: category?.name ?? null,
       channel: ticket.channel,
       contactInfo: ticket.contactInfo,
       templates: [
@@ -576,6 +606,11 @@ export class TasksService {
           copyText: `Hola ${creatorName}, respecto a tu ticket ${ticket.code}, por favor compártenos una captura del error para agilizar la solución.`,
         },
         {
+          key: 'INTERNAL_COORDINATION',
+          title: 'Coordinación interna rápida (Admin / Agente / Equipo)',
+          copyText: `Hola ${creatorName}, respecto a la coordinación interna ${ticket.code} ("${ticket.title}"), confirmamos recepción y priorización con el equipo. Te mantenemos al tanto por este hilo.`,
+        },
+        {
           key: 'RESOLVED_CONFIRM',
           title: 'Confirmación de solución y cierre',
           copyText: `Hola ${creatorName}, tu ticket ${ticket.code} ha sido marcado como RESUELTO. Por favor valida el funcionamiento y confirma para cerrar el caso y calificar la atención.`,
@@ -584,97 +619,46 @@ export class TasksService {
     };
   }
 
-  // review: US-17 · Métricas agregadas del Help Desk resueltas por PostgreSQL (GROUP BY, incluye categorías con 0 tickets)
+
+
+
+
+
+
+
+
+
+
+
+
+        
+          
+            
+
+  // review: US-17 · Métricas agregadas del Help Desk resueltas vía Prisma ORM sin conexiones pg.Client por petición
+  // review: US-17 ·Add v2.2 Métricas agregadas separando Soporte Técnico puro frente a Comunicación Interna (comunicacion-interna)
   async getMetrics() {
-    const categories = await this.prisma.orm.public.Category.select(
-      'id',
-      'name',
-      'slug',
-      'color',
-    )
-      .where((f) => f.deletedAt.isNull())
-      .orderBy((f) => f.name.asc())
-      .all();
+    const [categories, tickets] = await Promise.all([
+      this.prisma.orm.public.Category.select('id', 'name', 'slug', 'color')
+        .where((f) => f.deletedAt.isNull())
+        .orderBy((f) => f.name.asc())
+        .all(),
+      this.prisma.orm.public.Ticket.select(
+        'status',
+        'priority',
+        'categoryId',
+        'createdAt',
+        'resolvedAt',
+        'rating',
+      )
+        .where((f) => f.deletedAt.isNull())
+        .all(),
+    ]);
 
-    const { Client } = await import('pg');
-
-    const databaseUrl = process.env['DATABASE_URL']!;
-    const isSupabase = databaseUrl.includes('supabase.com');
-    const pgClient = new Client({
-      connectionString: databaseUrl,
-      ...(isSupabase ? { ssl: { rejectUnauthorized: false } } : {}),
-    });
-    await pgClient.connect();
-
-    let statusRows: Array<{ status: string; total: number }> = [];
-    let priorityRows: Array<{ priority: string; total: number }> = [];
-    let categoryRows: Array<{ categoryId: string; total: number }> = [];
-    let summaryRow = {
-      total_tickets: 0,
-      avg_resolution_hours: 0,
-      average_rating: 0,
-      rated_tickets_count: 0,
-    };
-
-    try {
-      const [statusRes, priorityRes, categoryRes, summaryRes] = await Promise.all([
-        pgClient.query<{ status: string; total: number }>(
-          'SELECT status, COUNT(*)::int AS total FROM tickets WHERE "deletedAt" IS NULL GROUP BY status',
-        ),
-        pgClient.query<{ priority: string; total: number }>(
-          'SELECT priority, COUNT(*)::int AS total FROM tickets WHERE "deletedAt" IS NULL GROUP BY priority',
-        ),
-        pgClient.query<{ categoryId: string; total: number }>(
-          'SELECT "categoryId", COUNT(*)::int AS total FROM tickets WHERE "deletedAt" IS NULL GROUP BY "categoryId"',
-        ),
-        pgClient.query<{
-          total_tickets: number;
-          avg_resolution_hours: number;
-          average_rating: number;
-          rated_tickets_count: number;
-        }>(
-          `SELECT
-            COUNT(*)::int AS total_tickets,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            COALESCE(ROUND((AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600))::numeric, 2), 0)::float AS avg_resolution_hours,
-            COALESCE(ROUND(AVG(rating)::numeric, 2), 0)::float AS average_rating,
-            COUNT(rating)::int AS rated_tickets_count
-          FROM tickets
-          WHERE "deletedAt" IS NULL`,
-        ),
-      ]);
-
-      statusRows = statusRes.rows;
-      priorityRows = priorityRes.rows;
-      categoryRows = categoryRes.rows;
-      if (summaryRes.rows[0]) {
-        summaryRow = summaryRes.rows[0];
-      }
-    } finally {
-      await pgClient.end();
-    }
+    const internalCategory = categories.find(
+      (c) => c.slug === 'comunicacion-interna',
+    );
+    const internalCategoryId = internalCategory?.id ?? null;
 
     const byStatus: Record<TicketStatusDto, number> = {
       ABIERTO: 0,
@@ -682,9 +666,6 @@ export class TasksService {
       RESUELTO: 0,
       CERRADO: 0,
     };
-    for (const row of statusRows) {
-      byStatus[row.status as TicketStatusDto] = Number(row.total);
-    }
 
     const byPriority: Record<string, number> = {
       BAJA: 0,
@@ -692,13 +673,76 @@ export class TasksService {
       ALTA: 0,
       URGENTE: 0,
     };
-    for (const row of priorityRows) {
-      byPriority[row.priority] = Number(row.total);
-    }
 
-    const byCategoryMap = new Map<string, number>(
-      categoryRows.map((row) => [row.categoryId, Number(row.total)]),
-    );
+    const byCategoryMap = new Map<string, number>();
+
+    // Acumuladores exclusivos de Soporte Técnico puro
+    let techTotal = 0;
+    let techOpen = 0;
+    let techResolvedOrClosed = 0;
+    let techResolutionHoursSum = 0;
+    let techResolvedCount = 0;
+    let techRatingSum = 0;
+    let techRatedCount = 0;
+
+    // Acumuladores exclusivos de Comunicación Interna
+    let internalTotal = 0;
+    let internalOpen = 0;
+    let internalResolvedOrClosed = 0;
+    let internalTurnaroundHoursSum = 0;
+    let internalResolvedCount = 0;
+
+    for (const t of tickets) {
+      byStatus[t.status as TicketStatusDto] =
+        (byStatus[t.status as TicketStatusDto] ?? 0) + 1;
+
+      byPriority[t.priority] = (byPriority[t.priority] ?? 0) + 1;
+
+      byCategoryMap.set(
+        t.categoryId,
+        (byCategoryMap.get(t.categoryId) ?? 0) + 1,
+      );
+
+      const isInternalCoord =
+        internalCategoryId !== null && t.categoryId === internalCategoryId;
+
+      const resolutionHours =
+        t.resolvedAt !== null
+          ? (new Date(t.resolvedAt).getTime() - new Date(t.createdAt).getTime()) /
+            3_600_000
+          : null;
+
+      if (isInternalCoord) {
+        internalTotal++;
+        if (t.status === 'ABIERTO' || t.status === 'EN_PROCESO') {
+          internalOpen++;
+        } else {
+          internalResolvedOrClosed++;
+        }
+
+        if (resolutionHours !== null) {
+          internalTurnaroundHoursSum += resolutionHours;
+          internalResolvedCount++;
+        }
+      } else {
+        techTotal++;
+        if (t.status === 'ABIERTO' || t.status === 'EN_PROCESO') {
+          techOpen++;
+        } else {
+          techResolvedOrClosed++;
+        }
+
+        if (resolutionHours !== null) {
+          techResolutionHoursSum += resolutionHours;
+          techResolvedCount++;
+        }
+
+        if (typeof t.rating === 'number') {
+          techRatingSum += t.rating;
+          techRatedCount++;
+        }
+      }
+    }
 
     const byCategory = categories.map((cat) => ({
       categoryId: cat.id,
@@ -708,16 +752,48 @@ export class TasksService {
       count: byCategoryMap.get(cat.id) ?? 0,
     }));
 
+    const avgResolutionHours =
+      techResolvedCount > 0
+        ? Number((techResolutionHoursSum / techResolvedCount).toFixed(2))
+        : 0;
+
+    const averageRating =
+      techRatedCount > 0
+        ? Number((techRatingSum / techRatedCount).toFixed(2))
+        : 0;
+
+    const internalAvgTurnaroundHours =
+      internalResolvedCount > 0
+        ? Number((internalTurnaroundHoursSum / internalResolvedCount).toFixed(2))
+        : 0;
+
     return {
-      totalTickets: Number(summaryRow.total_tickets),
+      totalTickets: tickets.length,
       byStatus,
       byPriority,
       byCategory,
-      avgResolutionHours: Number(summaryRow.avg_resolution_hours),
-      averageRating: Number(summaryRow.average_rating),
-      ratedTicketsCount: Number(summaryRow.rated_tickets_count),
+      avgResolutionHours,
+      averageRating,
+      ratedTicketsCount: techRatedCount,
+      technicalSupport: {
+        totalTickets: techTotal,
+        pendingTickets: techOpen,
+        completedTickets: techResolvedOrClosed,
+        avgResolutionHours,
+        averageRating,
+        ratedTicketsCount: techRatedCount,
+      },
+      internalCoordination: {
+        categorySlug: 'comunicacion-interna',
+        configured: internalCategoryId !== null,
+        totalTickets: internalTotal,
+        pendingTickets: internalOpen,
+        completedTickets: internalResolvedOrClosed,
+        avgTurnaroundHours: internalAvgTurnaroundHours,
+      },
     };
   }
+
 
   // review: Valor agregado · Exportación CSV diaria de productividad del personal en Latin-1 para Excel
   async exportProductivityCsv(): Promise<StreamableFile> {

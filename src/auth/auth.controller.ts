@@ -4,7 +4,6 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   HttpCode,
   HttpStatus,
   Post,
@@ -32,6 +31,21 @@ import { RegisterDto } from './dto/register.dto.js';
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  // v2.2 · Extrae el User-Agent desde el request sin exponer parámetros obligatorios en Swagger
+  private extractUserAgent(
+    headers?: Record<string, string | string[] | undefined>,
+  ): string | undefined {
+    const rawAgent = headers?.['user-agent'];
+    switch (true) {
+      case Array.isArray(rawAgent):
+        return rawAgent[0];
+      case typeof rawAgent === 'string':
+        return rawAgent;
+      default:
+        return undefined;
+    }
+  }
 
   // review: v2.1 · Consulta pública de tiempos de expiración e inactividad por rol definidos en .env
   @Public()
@@ -83,9 +97,9 @@ export class AuthController {
   })
   login(
     @Body() input: LoginDto,
-    @Headers('user-agent') userAgent?: string,
+    @Req() req: { headers?: Record<string, string | string[] | undefined> },
   ) {
-    return this.authService.login(input, userAgent);
+    return this.authService.login(input, this.extractUserAgent(req.headers));
   }
 
   // review: v2.1 · Rotación de Refresh Token condicionada a actividad reciente según el rol
@@ -104,9 +118,12 @@ export class AuthController {
   })
   refresh(
     @Body() dto: RefreshTokenDto,
-    @Headers('user-agent') userAgent?: string,
+    @Req() req: { headers?: Record<string, string | string[] | undefined> },
   ) {
-    return this.authService.refresh(dto.refreshToken, userAgent);
+    return this.authService.refresh(
+      dto.refreshToken,
+      this.extractUserAgent(req.headers),
+    );
   }
 
   // review: v2.1 · Cierre de sesión individual revocando el refresh_token en PostgreSQL

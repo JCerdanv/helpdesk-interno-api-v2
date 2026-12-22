@@ -1,8 +1,7 @@
 // src/users/dto/list-users-query.dto.ts
 
-import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsOptional } from 'class-validator';
+import { IsBooleanString, IsIn, IsOptional } from 'class-validator';
 
 export class ListUsersQueryDto {
   @ApiPropertyOptional({
@@ -20,8 +19,10 @@ export class ListUsersQueryDto {
     default: false,
     description: 'Incluir usuarios desactivados (isActive = false)',
   })
-  @Transform(({ value }) => value === 'true' || value === true)
   @IsOptional()
-  @IsBoolean()
-  includeInactive?: boolean;
+  @IsBooleanString({
+    message: 'includeInactive debe ser un valor booleano (true o false).',
+  })
+  includeInactive?: string;
 }
+

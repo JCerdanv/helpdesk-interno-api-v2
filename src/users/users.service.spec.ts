@@ -1,3 +1,4 @@
+// src/users/users.service.spec.ts
 import { Test } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UsersService } from './users.service.js';
@@ -18,7 +19,6 @@ describe('UsersService', () => {
         phone: null,
         role: 'AGENTE',
         isActive: true,
-        lastLoginAt: null,
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
         updatedAt: new Date('2026-01-01T00:00:00.000Z'),
       },
@@ -56,19 +56,19 @@ describe('UsersService', () => {
       'phone',
       'role',
       'isActive',
-      'lastLoginAt',
       'createdAt',
       'updatedAt',
     );
-    expect(where).toHaveBeenNthCalledWith(2, { role: 'AGENTE' });
+    expect(where).toHaveBeenCalledTimes(3);
+    expect(where).toHaveBeenNthCalledWith(3, expect.any(Function));
     expect(orderBy).toHaveBeenCalledOnce();
     expect(users[0]).not.toHaveProperty('password');
   });
 
-  it('lists every non-deleted user when no role filter is provided', async () => {
+  it('lists every active non-deleted user when no role filter is provided', async () => {
     await service.findAll();
 
-    expect(where).toHaveBeenCalledOnce();
+    expect(where).toHaveBeenCalledTimes(2);
     expect(all).toHaveBeenCalledOnce();
   });
 });

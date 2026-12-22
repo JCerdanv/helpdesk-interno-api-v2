@@ -4,7 +4,7 @@ import { UsersController } from './users.controller.js';
 import { UsersService } from './users.service.js';
 
 describe('UsersController', () => {
-  it('delegates findAll to UsersService with the requested role filter', async () => {
+  it('delegates findAll to UsersService with the requested role filter and includeInactive flag', async () => {
     const findAll = vi.fn().mockResolvedValue([]);
     const moduleRef = await Test.createTestingModule({
       controllers: [UsersController],
@@ -13,6 +13,6 @@ describe('UsersController', () => {
 
     const controller = moduleRef.get(UsersController);
     await expect(controller.findAll({ role: 'AGENTE' })).resolves.toEqual([]);
-    expect(findAll).toHaveBeenCalledWith('AGENTE');
+    expect(findAll).toHaveBeenCalledWith('AGENTE', false);
   });
 });

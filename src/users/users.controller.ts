@@ -61,8 +61,13 @@ export class UsersController {
   @ApiResponse({ status: 401, description: 'No autenticado.' })
   @ApiResponse({ status: 403, description: 'Prohibido: solo ADMIN o AGENTE.' })
   findAll(@Query() query: ListUsersQueryDto) {
-    return this.usersService.findAll(query.role, query.includeInactive);
+    // review: Evalúa estrictamente 'true' para evitar que enableImplicitConversion convierta "false" en true
+    return this.usersService.findAll(
+      query.role,
+      query.includeInactive === 'true',
+    );
   }
+
 
   // review: v2.0 · Monitoreo ejecutivo de personal conectado en tiempo real
   @Get('online')

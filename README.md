@@ -1,27 +1,28 @@
-# Help Desk Interno API v2.0 — Backend
+# Help Desk Interno API v2.2 — Backend
 
-API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, trazabilidad de auditoría, métricas de rendimiento, monitoreo de personal en línea y notificaciones operativas en tiempo real.
+API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, comunicación interna entre equipos, trazabilidad de auditoría atómica, métricas de rendimiento separadas, monitoreo de personal en línea y notificaciones operativas en tiempo real.
 
 ---
 
 ## Stack Tecnológico
 
-* **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript
+* **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript (ESM nativo)
 * **Base de Datos & ORM:** PostgreSQL 15+ (compatible con Supabase Pooler) · Prisma ORM 8 (`@prisma/orm-postgres`)
-* **Seguridad & Validación:** JWT (`@nestjs/jwt`) · `bcryptjs` · `class-validator`
-* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, filtro dinámico por rol y pastillas flotantes arrastrables
+* **Seguridad & Validación:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · `bcryptjs` · `class-validator`
+* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, buscador instantáneo (`Ctrl + K`), filtro dinámico por rol, colapso automático en login y pastillas flotantes arrastrables
 * **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes), `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`) y `LastSeenInterceptor` (rastreo de actividad en línea)
 
 ---
 
 ## Modelo de Datos y Diagrama Entidad-Relación (DER)
 
-El diseño implementa **6 tablas normalizadas** y **5 enums** de negocio con soporte para **UUID v4**, secuencia atómica (`ticket_number`), códigos humanos (`TCK-0001`), **Soft Delete** (`deletedAt`, `deletedById`, `isActive`), **Hard Delete** controlado por integridad referencial, tiempos de **SLA**, calificación **CSAT (1–5)** y bitácora forense (`ticket_histories`).
+El diseño implementa **7 tablas normalizadas** (`users`, `refresh_tokens`, `categories`, `tickets`, `comments`, `ticket_histories`, `notifications`) y **5 enums** de negocio con soporte para **UUID v4**, secuencia atómica (`ticket_number`), códigos humanos (`TCK-0001`), **Soft Delete** (`deletedAt`, `deletedById`, `isActive`), **Hard Delete** controlado por integridad referencial, tiempos de **SLA**, calificación **CSAT (1–5)** y bitácora forense transaccional (`ticket_histories`).
 
 > **Archivo fuente DBML:** `docs/database/helpdesk-schema.dbml`
 
 ```mermaid
 erDiagram
+    users ||--o{ refresh_tokens : "gestiona sesiones (userId)"
     users ||--o{ tickets : "crea (creatorId)"
     users |o--o{ tickets : "atiende (assigneeId)"
     categories ||--o{ tickets : "clasifica (categoryId)"
@@ -47,6 +48,16 @@ erDiagram
         uuid deletedById
         timestamp createdAt
         timestamp updatedAt
+    }
+
+    refresh_tokens {
+        uuid id PK
+        varchar tokenHash UK
+        uuid userId FK
+        varchar userAgent
+        timestamp expiresAt
+        timestamp revokedAt
+        timestamp createdAt
     }
 
     categories {
@@ -135,17 +146,17 @@ erDiagram
    ```
 
 2. **Configurar las variables de entorno:**
-   Copia el archivo de ejemplo y ajusta tu `DATABASE_URL` de PostgreSQL (`>= 15`) y tu `JWT_SECRET`:
+   Copia el archivo de ejemplo y ajusta tu `DATABASE_URL` de PostgreSQL (`>= 15`), `JWT_SECRET` y credenciales SMTP opcionales (Ethereal, Mailtrap, Resend o Gmail):
    ```bash
    cp .env.example .env
    ```
-   > **Nota para Supabase:** Si conectas a una base de datos en Supabase (Session Pooler puerto `5432`), agrega `?sslmode=no-verify` al final de `DATABASE_URL`.
+   > **Nota para Supabase Pooler (puerto `6543`):** Agrega `?pgbouncer=true&connection_limit=10&pool_timeout=20&connect_timeout=15` al final de `DATABASE_URL` para evitar timeouts ante múltiples clientes concurrentes.
 
 3. **Emitir el contrato de Prisma 8, crear tablas y ejecutar el Seed:**
    ```bash
    pnpm prisma contract emit
    pnpm prisma db init
-   pnpm tsx src/prisma/seed.ts
+   pnpm seed
    ```
 
 4. **Iniciar el servidor en modo desarrollo:**
@@ -167,7 +178,7 @@ El servidor expone un endpoint público y ligero (`@Public()`) diseñado para se
     "status": "ok",
     "service": "HelpDesk_v2",
     "uptime": 25,
-    "timestamp": "2026-12-20T11:29:40.199Z"
+    "timestamp": "2026-12-22T11:29:40.199Z"
   }
   ```
 
@@ -175,7 +186,7 @@ El servidor expone un endpoint público y ligero (`@Public()`) diseñado para se
 
 ## Credenciales de Prueba (Seed)
 
-El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **7 categorías** (incluyendo `Telefonía IP` con `0` tickets) y **45 tickets** variados (`TCK-0001` a `TCK-0045`).
+El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **8 categorías** (6 técnicas con tickets + `Telefonía IP` con `0` tickets + `Comunicación Interna` para coordinaciones rápidas) y **45 tickets** variados (`TCK-0001` a `TCK-0045`).
 
 * **Contraseña común:** `Password123!`
 * **Campo de inicio de sesión:** `ecorreo`
@@ -193,11 +204,12 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 
 ---
 
-## Registro, Autogestión de Perfil y Administración de Cuentas
+## Autenticación, Rotación de Tokens y Administración de Cuentas
 
 * **Registro público (`POST /api/auth/register`):** Crea cuentas con rol `EMPLEADO` (`name`, `ecorreo`, `password` mínimo 8 caracteres y `phone` opcional) y rechaza cualquier intento de enviar `role`.
-* **Inicio de sesión y perfil (`POST /api/auth/login` · `GET /api/auth/profile`):** Devuelve el JWT de acceso (`access_token`) y consulta los datos completos del usuario autenticado (`phone`, `lastLoginAt`, `lastSeenAt`).
-* **Autogestión de datos personales (`PATCH /api/users/me`):** Permite a cualquier usuario autenticado (`ADMIN`, `AGENTE`, `EMPLEADO`) actualizar su `name`, `ecorreo`, `phone` o `password` sin modificar su rol ni estado activo. En Swagger UI el formulario se autocompleta automáticamente con los datos actuales de la sesión.
+* **Inicio de sesión y renovación silenciosa (`POST /api/auth/login` · `POST /api/auth/refresh` · `GET /api/auth/session-policy`):** Emite `access_token` de vida corta (`15m`) y `refresh_token` rotativo almacenado con hash SHA-256 en PostgreSQL, aplicando tiempos máximos de inactividad configurables por rol desde `.env` (`ADMIN`: 5 min, `AGENTE`: 15 min, `EMPLEADO`: 10 min).
+* **Cierre de sesión inmediato (`POST /api/auth/logout` · `POST /api/auth/logout-all`):** Revoca los tokens activos y limpia `lastSeenAt = null` de forma atómica para que el usuario desaparezca al instante de `GET /api/users/online`.
+* **Autogestión de datos personales (`PATCH /api/users/me`):** Permite a cualquier usuario autenticado actualizar su `name`, `ecorreo`, `phone` o `password` incrementando `tokenVersion`. En Swagger UI el formulario se autocompleta automáticamente con los datos actuales de la sesión.
 * **Administración de cuentas y roles (`ADMIN`):**
   * `POST /api/users`: Creación de cuentas internas (`ADMIN` o `AGENTE`).
   * `PATCH /api/users/:id`: Edición de datos personales, rol o estado activo de un `AGENTE` o `EMPLEADO` (bloqueado sobre otros `ADMIN`).
@@ -216,13 +228,13 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 | **Perfil y Cuentas** (`GET /auth/profile`, `PATCH /users/me`, `POST/PATCH /users`) | Consultar su perfil y editar sus propios datos (`PATCH /users/me`) | Listar usuarios activos, consultar su perfil y editar sus propios datos | Listar usuarios, crear cuentas internas, editar subordinados (`AGENTE`/`EMPLEADO`) y monitorear en línea (`GET /users/online`) |
 | **Catálogo de Categorías** (`GET /categories`) | Lectura (activas) | Lectura (activas) | CRUD completo + Soft Delete |
 | **Crear Ticket** (`POST /tasks`) | Sí (`creatorId` = JWT) | Sí | Sí |
-| **Listar / Ver Tickets** (`GET /tasks`, `GET /tasks/:id`) | Solo tickets propios | Todos los tickets (paginación SQL) | Todos los tickets (paginación SQL) |
+| **Listar / Ver Tickets** (`GET /tasks`, `GET /tasks/:id`) | Solo tickets propios | Todos los tickets (paginación Prisma) | Todos los tickets (paginación Prisma) |
 | **Asignar Agente** (`PATCH /tasks/:id/assign`) | No | Solo autoasignarse tickets sin asignar | Asignar o reasignar a cualquier `AGENTE` activo |
 | **Cambiar Estado** (`PATCH /tasks/:id/status`) | Confirmar `CERRADO` o reabrir desde `RESUELTO` | Solo tickets asignados a él (`EN_PROCESO` -> `RESUELTO`) | Todas las transiciones válidas |
-| **Comentarios** (`POST/GET /tasks/:id/comments`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) | Todos + notas internas (`isInternal`) |
+| **Comentarios y Respuestas Rápidas** (`POST/GET /tasks/:id/comments`, `GET /tasks/:id/quick-replies`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) + plantillas rápidas (incluye `INTERNAL_COORDINATION`) | Todos + notas internas (`isInternal`) + plantillas rápidas |
 | **Alertas y Recordatorios** (`GET /notifications`, `POST /notifications/send`) | Consultar y marcar sus notificaciones | Consultar notificaciones y enviar recordatorios directos | Consultar notificaciones y enviar recordatorios ejecutivos directos |
 | **Calificación CSAT** (`PATCH /tasks/:id/rate`) | Solo en tickets propios (`RESUELTO`/`CERRADO`) | No | No |
-| **Métricas y Exportación CSV** (`GET /tasks/metrics`) | No | Consulta de métricas y exportación CSV | Consulta de métricas y exportación CSV |
+| **Métricas y Exportación CSV** (`GET /tasks/metrics`, `GET /tasks/reports/productivity.csv`) | No | Consulta de métricas separadas y exportación CSV | Consulta de métricas separadas y exportación CSV |
 
 ### Máquina de Estados del Ticket (`TicketStatus`)
 
@@ -236,10 +248,10 @@ ABIERTO ──► EN_PROCESO ──► RESUELTO ──► CERRADO (Estado final,
 
 ```mermaid
 flowchart TD
-    A([Inicio: Incidencia reportada<br/>WEB / WhatsApp / Teléfono / Correo]) --> B[POST /api/tasks<br/>Estado: ABIERTO · assigneeId: null<br/>Código correlativo TCK-XXXX]
+    A([Inicio: Incidencia o Coordinación Interna<br/>WEB / WhatsApp / Teléfono / Correo]) --> B[POST /api/tasks<br/>Transacción atómica: Ticket + TicketHistory<br/>Código correlativo TCK-XXXX]
     B --> C[Bandeja de Soporte<br/>GET /api/tasks?status=ABIERTO]
     C --> D{¿Asignación de Agente?<br/>PATCH /api/tasks/:id/assign}
-    D -->|Validar rol AGENTE activo| E[Estado: EN_PROCESO<br/>Notificación al Agente]
+    D -->|Transacción atómica + Notificación| E[Estado: EN_PROCESO<br/>Aviso al Agente]
     E --> F[Gestión y Diagnóstico<br/>POST /api/tasks/:id/comments]
     F --> G{¿Tipo de comentario?}
     G -->|isInternal: true| H[Nota técnica interna<br/>Solo visible ADMIN / AGENTE]
@@ -252,51 +264,69 @@ flowchart TD
     L -->|Falla persiste: Reabrir| E
     L -->|Confirma solución: CERRADO| M[Estado: CERRADO<br/>Registra closedAt · Inmutable]
     M --> N[Encuesta CSAT 1-5 estrellas<br/>PATCH /api/tasks/:id/rate]
-    N --> O([Fin: Alimenta Métricas SQL<br/>y Reporte CSV de Productividad])
+    N --> O([Fin: Alimenta Métricas Separadas<br/>y Reporte CSV de Productividad])
 ```
 
 ---
 
-## Canal de Notificaciones, Recordatorios y Presencia en Tiempo Real (v2.0)
+## Canal de Notificaciones, Mensajería Interna y Swagger UX (v2.2)
 
-* **Bandeja Persistente en PostgreSQL + Correo Electrónico vía Nodemailer (SMTP):** Entrega asíncrona sin exigir sockets abiertos, complementada con consulta de pendientes (`GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/:id/read`) y envío directo de recordatorios (`POST /api/notifications/send`).
+* **Bandeja Persistente + Transporte SMTP Dinámico (`NotificationsService`):** Guarda cada evento en PostgreSQL y envía correos HTML sanitizados compatible con **Ethereal Email**, **Mailtrap**, **Resend** o **Gmail App Password** mediante `.env`. Incluye protección automática contra rebotes omitiendo envíos externos hacia dominios ficticios `*.local` cuando se usa SMTP real.
+* **Categoría `Comunicación Interna` (`comunicacion-interna`):** Permite gestionar coordinaciones rápidas entre `ADMIN`, `AGENTE` y `EMPLEADO` con plantilla dedicada (`INTERNAL_COORDINATION`) sin contaminar los indicadores técnicos de soporte.
 * **Experiencia Ejecutiva y Operativa en Swagger UI (`swagger-custom.ts`):**
-  * **Pastilla Ejecutiva (`ADMIN`):** Monitorea cada 60 segundos quién está conectado (`GET /api/users/online`), resalta ingresos/salidas del último minuto y permite copiar con un clic el UUID de cualquier agente o empleado activo (exceptuando al propio administrador) para rellenar formularios.
-  * **Bandeja Operativa (`AGENTE` / `EMPLEADO`):** Lista en vivo los tickets pendientes priorizados (`URGENTE` primero) con botón de copiado rápido de UUID y visualización instantánea de alertas sin leer. Ambas pastillas son arrastrables libremente y conservan su ubicación en pantalla.
+  * **Buscador Instantáneo (`Ctrl + K` / `Esc`) y Colapso Automático:** Filtra endpoints en vivo por ruta, método o palabra clave, colapsa el acordeón de `/auth/login` tras autenticarse y permite alternar entre modo UX v2.2 y Swagger nativo mediante `PATCH /api/swagger-ux`.
+  * **Pastilla Ejecutiva (`ADMIN`):** Monitorea quién está conectado (`GET /api/users/online`), resalta cambios del último minuto y permite copiar con un clic el UUID de cualquier agente o empleado activo para rellenar formularios.
+  * **Bandeja Operativa (`AGENTE` / `EMPLEADO`):** Lista en vivo los tickets pendientes priorizados (`URGENTE` primero) con botón de copiado rápido de UUID y visualización de alertas sin leer.
 
 ---
 
 ## Estructura de Respuesta de Métricas (`GET /api/tasks/metrics` - US-17)
 
-La agrupación por estado, prioridad y categoría se resuelve directamente en PostgreSQL mediante consultas agregadas (`GROUP BY`). Las categorías sin tickets registrados aparecen con `count: 0` para preservar la consistencia visual en gráficos del frontend:
+Las métricas separan automáticamente los indicadores puros de **Soporte Técnico (`technicalSupport`)** frente a las gestiones de **Comunicación Interna (`internalCoordination`)**:
 
 ```json
 {
-  "totalTickets": 45,
+  "totalTickets": 46,
   "byStatus": {
     "ABIERTO": 10,
     "EN_PROCESO": 12,
-    "RESUELTO": 10,
+    "RESUELTO": 11,
     "CERRADO": 13
   },
   "byPriority": {
     "BAJA": 8,
     "MEDIA": 14,
     "ALTA": 14,
-    "URGENTE": 9
+    "URGENTE": 10
   },
   "byCategory": [
     {
       "categoryId": "uuid",
-      "name": "Telefonía IP",
-      "slug": "telefonia-ip",
-      "color": "#64748B",
-      "count": 0
+      "name": "Comunicación Interna",
+      "slug": "comunicacion-interna",
+      "color": "#6366F1",
+      "count": 1
     }
   ],
   "avgResolutionHours": 1.05,
   "averageRating": 4.77,
-  "ratedTicketsCount": 13
+  "ratedTicketsCount": 13,
+  "technicalSupport": {
+    "totalTickets": 45,
+    "pendingTickets": 22,
+    "completedTickets": 23,
+    "avgResolutionHours": 1.05,
+    "averageRating": 4.77,
+    "ratedTicketsCount": 13
+  },
+  "internalCoordination": {
+    "categorySlug": "comunicacion-interna",
+    "configured": true,
+    "totalTickets": 1,
+    "pendingTickets": 0,
+    "completedTickets": 1,
+    "avgTurnaroundHours": 0.08
+  }
 }
 ```
 
@@ -306,12 +336,10 @@ La agrupación por estado, prioridad y categoría se resuelve directamente en Po
 
 1. Crear rama desde `main` por funcionalidad: `feat/nombre-modulo` o `fix/descripcion`.
 2. Mantener commits atómicos siguiendo Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
-3. Abrir **Pull Request** hacia `main` verificando compilación limpia (`pnpm run build` / `0 errors`) antes del merge.
-
+3. Abrir **Pull Request** hacia `main` verificando pruebas unitarias y compilación limpia (`pnpm test && pnpm run build` / `0 errors`) antes del merge.
 
 ---
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.0 — Backend
-
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.2 — Backend
