@@ -1,6 +1,6 @@
-# Help Desk Interno API v2.2 — Backend
+# Help Desk Interno API v2.3.0 — Backend
 
-API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, comunicación interna entre equipos, trazabilidad de auditoría atómica, métricas de rendimiento separadas, monitoreo de personal en línea y notificaciones operativas en tiempo real.
+API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, comunicados masivos con acuse de recibo y cierre automático (`@Cron`), trazabilidad de auditoría atómica, métricas de rendimiento separadas, monitoreo de personal en línea y notificaciones operativas en tiempo real.
 
 ---
 
@@ -8,8 +8,8 @@ API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreS
 
 * **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript (ESM nativo)
 * **Base de Datos & ORM:** PostgreSQL 15+ (compatible con Supabase Pooler) · Prisma ORM 8 (`@prisma/orm-postgres`)
-* **Seguridad & Validación:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · `bcryptjs` · `class-validator`
-* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, buscador instantáneo (`Ctrl + K`), filtro dinámico por rol, colapso automático en login y pastillas flotantes arrastrables
+* **Seguridad, Tareas Programadas & Validación:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · `@nestjs/schedule` (`@Cron`) · `bcryptjs` · `class-validator`
+* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, buscador instantáneo (`Ctrl + K`), **Dashboard KPI en vivo (`📊 Resumen en Vivo`)**, **Centro de Comunicados Masivos (`📢 Comunicado`)**, control granular de secciones (`GET/PATCH /api/swagger-ux/sections`) y pastillas flotantes arrastrables
 * **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes), `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`) y `LastSeenInterceptor` (rastreo de actividad en línea)
 
 ---
@@ -146,11 +146,11 @@ erDiagram
    ```
 
 2. **Configurar las variables de entorno:**
-   Copia el archivo de ejemplo y ajusta tu `DATABASE_URL` de PostgreSQL (`>= 15`), `JWT_SECRET` y credenciales SMTP opcionales (Ethereal, Mailtrap, Resend o Gmail):
+   Copia el archivo de ejemplo y ajusta tu `DATABASE_URL` de PostgreSQL (`>= 15`), `JWT_SECRET`, visibilidad granular de Swagger UI (`SWAGGER_SHOW_*`) y credenciales SMTP opcionales (Ethereal, Mailtrap, Resend o Gmail):
    ```bash
    cp .env.example .env
    ```
-   > **Nota para Supabase Pooler (puerto `6543`):** Agrega `?pgbouncer=true&connection_limit=10&pool_timeout=20&connect_timeout=15` al final de `DATABASE_URL` para evitar timeouts ante múltiples clientes concurrentes.
+   > **Nota para Supabase Pooler (puerto `6543`):** Agrega `?pgbouncer=true&connection_limit=10&pool_timeout=20&connect_timeout=15` dentro de las comillas de `DATABASE_URL` para evitar timeouts ante múltiples clientes concurrentes.
 
 3. **Emitir el contrato de Prisma 8, crear tablas y ejecutar el Seed:**
    ```bash
@@ -186,7 +186,7 @@ El servidor expone un endpoint público y ligero (`@Public()`) diseñado para se
 
 ## Credenciales de Prueba (Seed)
 
-El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **8 categorías** (6 técnicas con tickets + `Telefonía IP` con `0` tickets + `Comunicación Interna` para coordinaciones rápidas) y **45 tickets** variados (`TCK-0001` a `TCK-0045`).
+El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTITY`), poblando **8 usuarios** (incluyendo 1 con Soft Delete), **8 categorías** (6 técnicas con tickets + `Telefonía IP` con `0` tickets + `Comunicación Interna` para coordinaciones y comunicados masivos) y **45 tickets** variados (`TCK-0001` a `TCK-0045`).
 
 * **Contraseña común:** `Password123!`
 * **Campo de inicio de sesión:** `ecorreo`
@@ -231,10 +231,10 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 | **Listar / Ver Tickets** (`GET /tasks`, `GET /tasks/:id`) | Solo tickets propios | Todos los tickets (paginación Prisma) | Todos los tickets (paginación Prisma) |
 | **Asignar Agente** (`PATCH /tasks/:id/assign`) | No | Solo autoasignarse tickets sin asignar | Asignar o reasignar a cualquier `AGENTE` activo |
 | **Cambiar Estado** (`PATCH /tasks/:id/status`) | Confirmar `CERRADO` o reabrir desde `RESUELTO` | Solo tickets asignados a él (`EN_PROCESO` -> `RESUELTO`) | Todas las transiciones válidas |
-| **Comentarios y Respuestas Rápidas** (`POST/GET /tasks/:id/comments`, `GET /tasks/:id/quick-replies`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) + plantillas rápidas (incluye `INTERNAL_COORDINATION`) | Todos + notas internas (`isInternal`) + plantillas rápidas |
-| **Alertas y Recordatorios** (`GET /notifications`, `POST /notifications/send`) | Consultar y marcar sus notificaciones | Consultar notificaciones y enviar recordatorios directos | Consultar notificaciones y enviar recordatorios ejecutivos directos |
+| **Comentarios y Respuestas Rápidas** (`POST/GET /tasks/:id/comments`, `GET /tasks/:id/quick-replies`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) + plantillas rápidas (`INTERNAL_COORDINATION`) | Todos + notas internas (`isInternal`) + plantillas rápidas (`INTERNAL_COORDINATION`) |
+| **Notificaciones y Comunicados Masivos** (`GET /notifications`, `POST /send`, `POST/PATCH /broadcast`) | Consultar notificaciones y confirmar lectura con **`✅ Enterado`** | Enviar avisos directos/masivos, editar/reiniciar, cerrar con acta y ver métricas Emisor/Receptor | Enviar avisos directos/masivos, editar/reiniciar, cerrar con acta, ver métricas y configurar cajas Swagger |
 | **Calificación CSAT** (`PATCH /tasks/:id/rate`) | Solo en tickets propios (`RESUELTO`/`CERRADO`) | No | No |
-| **Métricas y Exportación CSV** (`GET /tasks/metrics`, `GET /tasks/reports/productivity.csv`) | No | Consulta de métricas separadas y exportación CSV | Consulta de métricas separadas y exportación CSV |
+| **Métricas y Exportación CSV** (`GET /tasks/metrics`, `GET /tasks/reports/productivity.csv`) | No | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV |
 
 ### Máquina de Estados del Ticket (`TicketStatus`)
 
@@ -269,14 +269,16 @@ flowchart TD
 
 ---
 
-## Canal de Notificaciones, Mensajería Interna y Swagger UX (v2.2)
+## Canal de Notificaciones, Comunicados Masivos y Swagger UX (`v2.3.0`)
 
 * **Bandeja Persistente + Transporte SMTP Dinámico (`NotificationsService`):** Guarda cada evento en PostgreSQL y envía correos HTML sanitizados compatible con **Ethereal Email**, **Mailtrap**, **Resend** o **Gmail App Password** mediante `.env`. Incluye protección automática contra rebotes omitiendo envíos externos hacia dominios ficticios `*.local` cuando se usa SMTP real.
-* **Categoría `Comunicación Interna` (`comunicacion-interna`):** Permite gestionar coordinaciones rápidas entre `ADMIN`, `AGENTE` y `EMPLEADO` con plantilla dedicada (`INTERNAL_COORDINATION`) sin contaminar los indicadores técnicos de soporte.
-* **Experiencia Ejecutiva y Operativa en Swagger UI (`swagger-custom.ts`):**
-  * **Buscador Instantáneo (`Ctrl + K` / `Esc`) y Colapso Automático:** Filtra endpoints en vivo por ruta, método o palabra clave, colapsa el acordeón de `/auth/login` tras autenticarse y permite alternar entre modo UX v2.2 y Swagger nativo mediante `PATCH /api/swagger-ux`.
-  * **Pastilla Ejecutiva (`ADMIN`):** Monitorea quién está conectado (`GET /api/users/online`), resalta cambios del último minuto y permite copiar con un clic el UUID de cualquier agente o empleado activo para rellenar formularios.
-  * **Bandeja Operativa (`AGENTE` / `EMPLEADO`):** Lista en vivo los tickets pendientes priorizados (`URGENTE` primero) con botón de copiado rápido de UUID y visualización de alertas sin leer.
+* **Centro de Comunicados Masivos, Plazo Límite y Actas Automáticas (`POST/PATCH /api/notifications/broadcast`):**
+  * Permite a `ADMIN` y `AGENTE` difundir avisos generales (`ALL`, `AGENTE`, `EMPLEADO`) con plazo límite opcional (`expiresInMinutes`), creando un **ticket antecedente** único en `Comunicación Interna`.
+  * Cada destinatario confirma lectura en 1 clic desde su bandeja flotante (**`✅ Enterado`**), dejando constancia nominativa y horaria (`America/Lima`) en los comentarios del ticket.
+  * Soporta edición con fe de erratas y reinicio de confirmación (`isRead = false`), además de **cierre manual o automático cada minuto (`@Cron`)** con generación de **Acta Final Automática** y porcentaje de lectura.
+* **Analítica Emisor / Receptor (`GET /api/notifications/broadcast/metrics`):** Mide cuántos comunicados emitió cada `ADMIN`/`AGENTE` (manuales vs. automáticos) y el porcentaje de cumplimiento de lectura por receptor.
+* **Dashboard KPI Visual en Vivo (`📊 Resumen en Vivo`):** Despliega 4 tarjetas ejecutivas (Total de tickets, SLA promedio, CSAT y Tickets calificados) y barras de progreso por Estado, Prioridad y Categoría (respetando el color hexadecimal de BD) con auto-refresco cada 30 segundos.
+* **Control Granular de Cajas Swagger (`GET/PATCH /api/swagger-ux/sections`):** Permite configurar desde `.env` (`SWAGGER_SHOW_*`) o en vivo qué bloques de respuesta mostrar (`Curl`, `Request URL`, `Server response`, `Response body`, `Response headers` y tabla `Code | Description`).
 
 ---
 
@@ -342,4 +344,4 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.2 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.3.0 — Backend
