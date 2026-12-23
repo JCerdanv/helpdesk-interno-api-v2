@@ -16,6 +16,7 @@ import {
 import { IsBoolean } from 'class-validator';
 import { Public } from './common/decorators/public.decorator.js';
 import { Roles } from './common/decorators/roles.decorator.js';
+import { UpdateSwaggerSectionsDto } from './dto/update-swagger-sections.dto.js';
 import { AppService } from './app.service.js';
 
 class ToggleSwaggerUxDto {
@@ -85,5 +86,33 @@ export class AppController {
   })
   toggleSwaggerUx(@Body() dto: ToggleSwaggerUxDto) {
     return this.appService.setSwaggerUxStatus(dto.enabled);
+  }
+
+  // review: v2.3 · Consulta pública de visibilidad granular de cajas en Swagger UI
+  @Public()
+  @Get('swagger-ux/sections')
+  @ApiOperation({
+    summary: '[PÚBLICO] Consultar visibilidad granular de cajas en Swagger UI',
+    description:
+      'Devuelve qué bloques (Curl, Request URL, Server response, Response body, Response headers, Code/Description) están visibles.',
+  })
+  getSwaggerSections() {
+    return this.appService.getSwaggerSections();
+  }
+
+  // review: v2.3 · Actualiza en vivo qué cajas específicas de Swagger UI se muestran u ocultan
+  @Patch('swagger-ux/sections')
+  @Roles('ADMIN')
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: '[ADMIN] Mostrar u ocultar cajas específicas de Swagger UI en vivo',
+    description:
+      'Permite encender o apagar individualmente Curl, Request URL, Server response, Response body, Response headers o la tabla Code | Description.',
+  })
+  updateSwaggerSections(@Body() dto: UpdateSwaggerSectionsDto) {
+    return {
+      message: 'Visibilidad de secciones Swagger UI actualizada.',
+      sections: this.appService.setSwaggerSections(dto),
+    };
   }
 }

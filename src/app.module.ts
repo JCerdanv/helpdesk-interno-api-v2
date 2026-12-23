@@ -1,9 +1,10 @@
 // src/app.module.ts
 
 import { Module } from '@nestjs/common';
-// import { APP_GUARD } from '@nestjs/core';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
+import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -11,20 +12,19 @@ import { AuthModule } from './auth/auth.module.js';
 import { CategoriesModule } from './categories/categories.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
+import { LastSeenInterceptor } from './common/interceptors/last-seen.interceptor.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { UsersModule } from './users/users.module.js';
 
-import { LastSeenInterceptor } from './common/interceptors/last-seen.interceptor.js';
-
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-
-
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
 @Module({
   imports: [
+    // review: v2.3 · Habilita tareas programadas (@Cron) para cierre automático de comunicados vencidos
+    ScheduleModule.forRoot(),
+
     // review: JwtModule global unificado con las variables de entorno del .env
     JwtModule.registerAsync({
       global: true,
