@@ -1,7 +1,7 @@
 // src/notifications/notifications.controller.ts
 
 import {
-  Body, 
+  Body,
   Controller,
   Get,
   Param,
@@ -13,20 +13,31 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
-  ApiOkResponse,
   ApiOperation,
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { IsBooleanString, IsOptional } from 'class-validator';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import {
-  CurrentUser,
-  type AuthenticatedUser,
-} from '../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
+import {
+  BroadcastNotificationDto,
+  CloseBroadcastDto,
+  UpdateBroadcastDto,
+} from './dto/broadcast-notification.dto.js';
 import { SendNotificationDto } from './dto/send-notification.dto.js';
 import { NotificationsService } from './notifications.service.js';
+
+class ListNotificationsQueryDto {
+  @IsOptional()
+  @IsBooleanString({
+    message: 'onlyUnread debe ser true o false.',
+  })
+  onlyUnread?: string;
+}
 
 @ApiTags('Notificaciones')
 @ApiBearerAuth('bearer')
@@ -35,73 +46,138 @@ import { NotificationsService } from './notifications.service.js';
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
+  // [BLOQUE 1] Envío individual de aviso directo a un usuario específico
+  @Post('send')
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary: '[ADMIN, AGENTE] Enviar recordatorio o alerta directa',
+    description:
+      'Permite al administrador o agente enviar un mensaje directo persistente (y correo si está configurado) a cualquier usuario activo.',
+  })
+  sendDirectNotification(
+    @Body() dto: SendNotificationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.notificationsService.sendDirectNotification(dto, user);
+  }
+
+  // [BLOQUE 2] Emisión masiva de comunicado con creación automática de Ticket Antecedente
+  @Post('broadcast')
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary: '[ADMIN, AGENTE] Emitir comunicado masivo con ticket antecedente',
+    description:
+      'Difunde un comunicado a todo el personal activo o por rol, con plazo opcional de cierre automático y ticket maestro en Comunicacion Interna.',
+  })
+  sendBroadcast(
+    @Body() dto: BroadcastNotificationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.notificationsService.sendBroadcastNotification(dto, user);
+  }
+
+  // [BLOQUE 2B] Analítica de comunicados a nivel de Emisor y Receptor
+  @Get('broadcast/metrics')
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary: '[ADMIN, AGENTE] Métricas de comunicados por Emisor y Receptor',
+    description:
+      'Devuelve el resumen global de comunicados emitidos, tasa de confirmación por emisor y porcentaje de cumplimiento por receptor.',
+  })
+  getBroadcastMetrics() {
+    return this.notificationsService.getBroadcastMetrics();
+  }
+
+  // [BLOQUE 3] Edición de comunicado abierto + fe de erratas + reinicio de confirmación (isRead=false)
+  @Patch('broadcast/:ticketId')
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary:
+      '[ADMIN, AGENTE] Editar comunicado activo y reiniciar confirmación de lectura',
+    description:
+      'Actualiza el mensaje del comunicado abierto, deja constancia de edición en comentarios y vuelve a marcar las notificaciones como no leídas.',
+  })
+  updateBroadcast(
+    @Param('ticketId', new ParseUUIDPipe({ version: '4' })) ticketId: string,
+    @Body() dto: UpdateBroadcastDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.notificationsService.updateAndResetBroadcast(
+      ticketId,
+      dto,
+      user,
+    );
+  }
+
+  // [BLOQUE 4] Cierre formal del comunicado con generación automática de Acta de Lectura
+  @Patch('broadcast/:ticketId/close')
+  @Roles('ADMIN', 'AGENTE')
+  @ApiOperation({
+    summary:
+      '[ADMIN, AGENTE] Cerrar comunicado masivo y generar acta automática',
+    description:
+      'Calcula porcentaje de lectura, inserta el acta final en comentarios del ticket antecedente, limpia alertas restantes y cierra el caso.',
+  })
+  closeBroadcast(
+    @Param('ticketId', new ParseUUIDPipe({ version: '4' })) ticketId: string,
+    @Body() dto: CloseBroadcastDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.notificationsService.closeBroadcastAntecedent(
+      ticketId,
+      user,
+      dto?.closingNote,
+    );
+  }
+
+  // [BLOQUE 5] Consulta de bandeja personal del usuario autenticado
   @Get()
   @ApiOperation({
-    summary: '[AUTENTICADO] US-18 · Consultar mi bandeja de notificaciones',
+    summary: '[AUTENTICADO] Listar mis notificaciones internas',
+    description:
+      'Devuelve las notificaciones del usuario autenticado ordenadas de la más reciente a la más antigua.',
   })
   @ApiQuery({
     name: 'onlyUnread',
     required: false,
     type: Boolean,
-    example: false,
-    description: 'Si es true, devuelve únicamente las notificaciones sin leer.',
+    description: 'Si es true, filtra únicamente notificaciones sin leer.',
   })
-  @ApiOkResponse({ description: 'Listado de notificaciones del usuario.' })
-  findMyNotifications(
+  findMine(
     @CurrentUser() user: AuthenticatedUser,
-    @Query('onlyUnread') onlyUnread?: string,
+    @Query() query: ListNotificationsQueryDto,
   ) {
-    // review: Evalúa estrictamente 'true' para evitar que enableImplicitConversion convierta "false" en true
     return this.notificationsService.findMyNotifications(
       user.id,
-      onlyUnread === 'true',
+      query.onlyUnread === 'true',
     );
   }
 
   @Get('unread-count')
   @ApiOperation({
-    summary: '[AUTENTICADO] Obtener contador de notificaciones sin leer',
+    summary: '[AUTENTICADO] Contar notificaciones sin leer',
   })
-  @ApiOkResponse({ description: 'Cantidad de notificaciones pendientes.' })
   getUnreadCount(@CurrentUser() user: AuthenticatedUser) {
     return this.notificationsService.getUnreadCount(user.id);
+  }
+
+  // [BLOQUE 6] Marcado individual como leída (dispara constancia de lectura si es comunicado)
+  @Patch(':id/read')
+  @ApiOperation({
+    summary: '[AUTENTICADO] Marcar una notificación como leída (o Enterado)',
+  })
+  markAsRead(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.notificationsService.markAsRead(id, user.id);
   }
 
   @Patch('read-all')
   @ApiOperation({
     summary: '[AUTENTICADO] Marcar todas mis notificaciones como leídas',
   })
-  @ApiOkResponse({ description: 'Bandeja actualizada.' })
   markAllAsRead(@CurrentUser() user: AuthenticatedUser) {
     return this.notificationsService.markAllAsRead(user.id);
   }
-
-  @Patch(':id/read')
-  @ApiOperation({
-    summary: '[AUTENTICADO] Marcar una notificación específica como leída',
-  })
-  @ApiOkResponse({ description: 'Notificación marcada como leída.' })
-  markAsRead(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.notificationsService.markAsRead(id, user.id);
-  }
-
-  // review: v2.0 · Enviar alerta o recordatorio directo a un empleado o agente
-  @Post('send')
-  @Roles('ADMIN', 'AGENTE')
-  @ApiOperation({
-    summary: '[ADMIN, AGENTE] Enviar alerta o recordatorio directo a un usuario',
-    description:
-      'Permite al administrador o agente enviar un recordatorio de ticket pendiente o aviso directo que aparece en tiempo real en la bandeja del destinatario.',
-  })
-  @ApiOkResponse({ description: 'Alerta enviada correctamente.' })
-  sendNotification(
-    @Body() dto: SendNotificationDto,
-    @CurrentUser() sender: AuthenticatedUser,
-  ) {
-    return this.notificationsService.sendDirectNotification(dto, sender);
-  }
-
 }

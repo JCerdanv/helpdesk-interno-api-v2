@@ -516,6 +516,59 @@ export const swaggerCustomJsStr = `
 
 
 
+  // v2.3 · Aplica reglas CSS dinámicas según la configuración granular de .env y PATCH /api/swagger-ux/sections
+  async function syncSwaggerSectionsVisibility() {
+    try {
+      const res = await originalFetch('/api/swagger-ux/sections');
+      if (!res.ok) return;
+      const cfg = await res.json();
+
+      let styleEl = document.getElementById('swagger-sections-visibility');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'swagger-sections-visibility';
+        document.head.appendChild(styleEl);
+      }
+
+      const rules = [];
+      if (cfg.showCurl === false) {
+        rules.push(
+          '.swagger-ui .responses-wrapper .curl-command, .swagger-ui .responses-wrapper h4:has(+ .curl-command) { display: none !important; }',
+        );
+      }
+      if (cfg.showRequestUrl === false) {
+        rules.push(
+          '.swagger-ui .responses-wrapper .request-url, .swagger-ui .responses-wrapper h4:has(+ .request-url) { display: none !important; }',
+        );
+      }
+      if (cfg.showServerResponse === false) {
+        rules.push(
+          '.swagger-ui table.live-responses-table, .swagger-ui h4:has(+ table.live-responses-table), .swagger-ui .custom-extracted-meta { display: none !important; }',
+        );
+      }
+      if (cfg.showResponseBody === false) {
+        rules.push(
+          '.swagger-ui table.live-responses-table td.response-col_description > div:not(.custom-extracted-meta) { display: none !important; }',
+        );
+      }
+      if (cfg.showResponseHeaders === false) {
+        rules.push(
+          '.swagger-ui .custom-extracted-meta { display: none !important; }',
+        );
+      }
+      if (cfg.showResponsesSpec === false) {
+        rules.push(
+          '.swagger-ui table.responses-table:not(.live-responses-table) { display: none !important; }',
+        );
+      }
+
+      styleEl.textContent = rules.join(' ');
+    } catch {}
+  }
+
+
+
+
 
 
   ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'].forEach((evt) => {
@@ -670,9 +723,10 @@ export const swaggerCustomJsStr = `
       } catch {}
     }
 
-    // review: v2.1 · Sincroniza al instante si el ADMIN activa o desactiva PATCH /api/swagger-ux
+    // review: v2.1 & v2.3 · Sincroniza al instante si el ADMIN activa o desactiva /api/swagger-ux o /api/swagger-ux/sections
     if (url.includes('/swagger-ux') && response.ok) {
       void syncSwaggerUxFlag();
+      void syncSwaggerSectionsVisibility();
     }
 
     return response;
@@ -1532,18 +1586,55 @@ export const swaggerCustomJsStr = `
           notifHeader.appendChild(markAllBtn);
           pill.appendChild(notifHeader);
 
+
+
+
+          // [BLOQUE UI-A] Renderiza cada notificación pendiente con botón "✅ Enterado" (blindado contra XSS)
           unreadNotifs.slice(0, 3).forEach((n) => {
             const item = document.createElement('div');
             item.style.cssText =
-              'background:#172554;border-left:3px solid #f59e0b;padding:5px 8px;border-radius:5px;margin-top:4px;font-size:11px;';
-            item.innerHTML =
-              '<div style="font-weight:700;color:#fde68a;">' +
-              n.title +
-              '</div><div style="color:#dbeafe;">' +
-              n.message +
-              '</div>';
+              'background:#172554;border-left:3px solid #f59e0b;padding:6px 8px;border-radius:5px;margin-top:5px;font-size:11px;';
+
+            const topRow = document.createElement('div');
+            topRow.style.cssText =
+              'display:flex;justify-content:space-between;align-items:flex-start;gap:6px;';
+
+            const nTitle = document.createElement('div');
+            nTitle.style.cssText = 'font-weight:700;color:#fde68a;';
+            nTitle.textContent = n.title;
+
+            const ackBtn = document.createElement('button');
+            ackBtn.type = 'button';
+            ackBtn.textContent = '✅ Enterado';
+            ackBtn.title = 'Confirmar lectura y registrar constancia en el ticket';
+            ackBtn.style.cssText =
+              'flex-shrink:0;background:#059669;color:#ffffff;border:none;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;';
+            ackBtn.addEventListener('click', async () => {
+              ackBtn.disabled = true;
+              ackBtn.textContent = '⏳...';
+              await originalFetch(
+                '/api/notifications/' + encodeURIComponent(n.id) + '/read',
+                {
+                  method: 'PATCH',
+                  headers: { Authorization: 'Bearer ' + active.token },
+                },
+              );
+              refreshOperationalPanel();
+            });
+
+            topRow.appendChild(nTitle);
+            topRow.appendChild(ackBtn);
+
+            const nMsg = document.createElement('div');
+            nMsg.style.cssText = 'color:#dbeafe;margin-top:3px;';
+            nMsg.textContent = n.message;
+
+            item.appendChild(topRow);
+            item.appendChild(nMsg);
             pill.appendChild(item);
           });
+
+
         }
       } catch {}
     }
@@ -1843,20 +1934,75 @@ export const swaggerCustomJsStr = `
           break;
       }
     });
-
     wrap.appendChild(icon);
     wrap.appendChild(input);
     wrap.appendChild(countBadge);
     wrap.appendChild(clearBtn);
 
+    // v2.3 · Botón ejecutivo para desplegar el Dashboard KPI en vivo (solo ADMIN y AGENTE)
+    const kpiToggleBtn = document.createElement('button');
+    kpiToggleBtn.id = 'helpdesk-kpi-toggle-btn';
+    kpiToggleBtn.type = 'button';
+    kpiToggleBtn.textContent = '📊 Resumen en Vivo';
+    kpiToggleBtn.style.cssText = [
+      'display:none',
+      'background:#0284c7',
+      'color:#ffffff',
+      'border:1px solid #38bdf8',
+      'border-radius:6px',
+      'padding:7px 12px',
+      'font-size:12px',
+      'font-weight:700',
+      'cursor:pointer',
+      'white-space:nowrap',
+    ].join(';');
+
+    
+    wrap.appendChild(kpiToggleBtn);
+
+
+
+    // [BLOQUE UI-B] Botón ejecutivo para abrir el Modal de Comunicados Masivos (solo ADMIN y AGENTE)
+    const broadcastBtn = document.createElement('button');
+    broadcastBtn.id = 'helpdesk-broadcast-btn';
+    broadcastBtn.type = 'button';
+    broadcastBtn.textContent = '📢 Comunicado';
+    broadcastBtn.style.cssText = [
+      'display:none',
+      'background:#7c3aed',
+      'color:#ffffff',
+      'border:1px solid #a78bfa',
+      'border-radius:6px',
+      'padding:7px 12px',
+      'font-size:12px',
+      'font-weight:700',
+      'cursor:pointer',
+      'white-space:nowrap',
+    ].join(';');
+    wrap.appendChild(broadcastBtn);
+
     anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
 
+    // v2.3 · Inicializa panel visual KPI y modal de comunicados masivos
+    const kpiController = mountLiveKpiDashboard(kpiToggleBtn, wrap);
+    const broadcastController = mountBroadcastModal(broadcastBtn);
 
-    // v2.2 · Sincroniza visibilidad con el interruptor maestro PATCH /api/swagger-ux
+    // v2.2 & v2.3 · Sincroniza visibilidad de barra, botón KPI y botón Comunicado
     setInterval(() => {
+      const active = getActiveSession();
+      const canViewKpi = Boolean(
+        swaggerUxEnabled &&
+          active &&
+          (active.role === 'ADMIN' || active.role === 'AGENTE'),
+      );
+
       switch (swaggerUxEnabled) {
         case false:
           wrap.style.display = 'none';
+          kpiToggleBtn.style.display = 'none';
+          broadcastBtn.style.display = 'none';
+          kpiController.hide();
+          broadcastController.hide();
           if (currentSearchQuery) {
             input.value = '';
             currentSearchQuery = '';
@@ -1864,6 +2010,18 @@ export const swaggerCustomJsStr = `
           break;
         default:
           wrap.style.display = 'flex';
+          switch (canViewKpi) {
+            case true:
+              kpiToggleBtn.style.display = 'inline-block';
+              broadcastBtn.style.display = 'inline-block';
+              break;
+            default:
+              kpiToggleBtn.style.display = 'none';
+              broadcastBtn.style.display = 'none';
+              kpiController.hide();
+              broadcastController.hide();
+              break;
+          }
           break;
       }
     }, 1000);
@@ -1872,7 +2030,812 @@ export const swaggerCustomJsStr = `
 
 
 
-  
+
+
+
+
+
+    // v2.3 · Panel visual KPI en vivo conectado a GET /api/tasks/metrics (blindado contra XSS)
+  function mountLiveKpiDashboard(toggleBtn, searchWrap) {
+    let panel = document.getElementById('helpdesk-kpi-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'helpdesk-kpi-panel';
+      panel.className = 'wrapper';
+      panel.style.cssText = [
+        'display:none',
+        'margin:8px auto 14px auto',
+        'padding:16px 18px',
+        'background:#0f172a',
+        'color:#f8fafc',
+        'border:1px solid #334155',
+        'border-top:3px solid #38bdf8',
+        'border-radius:10px',
+        'box-shadow:0 10px 25px rgba(0,0,0,0.35)',
+        'font-family:system-ui,-apple-system,sans-serif',
+      ].join(';');
+      searchWrap.parentElement.insertBefore(panel, searchWrap.nextSibling);
+    }
+
+    let isOpen = false;
+
+    const hidePanel = () => {
+      isOpen = false;
+      panel.style.display = 'none';
+      toggleBtn.textContent = '📊 Resumen en Vivo';
+      toggleBtn.style.background = '#0284c7';
+    };
+
+    const sanitizeHexColor = (raw) => {
+      const val = String(raw || '').trim();
+      return /^#[0-9a-fA-F]{3,8}$/.test(val) ? val : '#64748b';
+    };
+
+    const buildKpiCard = (label, valueText, subText, accentColor) => {
+      const card = document.createElement('div');
+      card.style.cssText = [
+        'background:#1e293b',
+        'border:1px solid #334155',
+        'border-left:4px solid ' + accentColor,
+        'border-radius:8px',
+        'padding:10px 12px',
+      ].join(';');
+
+      const lbl = document.createElement('div');
+      lbl.style.cssText = 'font-size:11px;color:#94a3b8;font-weight:600;';
+      lbl.textContent = label;
+
+      const val = document.createElement('div');
+      val.style.cssText =
+        'font-size:20px;font-weight:800;color:#f8fafc;margin:3px 0;';
+      val.textContent = valueText;
+
+      const sub = document.createElement('div');
+      sub.style.cssText = 'font-size:11px;color:#cbd5e1;';
+      sub.textContent = subText;
+
+      card.appendChild(lbl);
+      card.appendChild(val);
+      card.appendChild(sub);
+      return card;
+    };
+
+    const buildProgressSection = (sectionTitle, items, totalCount) => {
+      const box = document.createElement('div');
+      box.style.cssText = [
+        'background:#1e293b',
+        'border:1px solid #334155',
+        'border-radius:8px',
+        'padding:12px',
+      ].join(';');
+
+      const heading = document.createElement('div');
+      heading.style.cssText =
+        'font-size:12px;font-weight:700;color:#38bdf8;margin-bottom:8px;';
+      heading.textContent = sectionTitle;
+      box.appendChild(heading);
+
+      items.forEach((item) => {
+        const pct =
+          totalCount > 0 ? Math.round((item.count / totalCount) * 100) : 0;
+
+        const row = document.createElement('div');
+        row.style.cssText = 'margin-bottom:7px;';
+
+        const top = document.createElement('div');
+        top.style.cssText =
+          'display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;color:#e2e8f0;';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = item.label;
+
+        const numSpan = document.createElement('span');
+        numSpan.style.fontWeight = '700';
+        numSpan.textContent = item.count + ' (' + pct + '%)';
+
+        top.appendChild(nameSpan);
+        top.appendChild(numSpan);
+
+        const track = document.createElement('div');
+        track.style.cssText =
+          'width:100%;height:7px;background:#0f172a;border-radius:999px;overflow:hidden;';
+
+        const fill = document.createElement('div');
+        fill.style.cssText =
+          'height:100%;width:' +
+          pct +
+          '%;background:' +
+          item.color +
+          ';border-radius:999px;transition:width 0.25s ease;';
+
+        track.appendChild(fill);
+        row.appendChild(top);
+        row.appendChild(track);
+        box.appendChild(row);
+      });
+
+      return box;
+    };
+
+    async function loadAndRenderMetrics() {
+      const active = getActiveSession();
+      if (!active || (active.role !== 'ADMIN' && active.role !== 'AGENTE')) {
+        hidePanel();
+        return;
+      }
+
+      panel.innerHTML = '';
+      const loadingMsg = document.createElement('div');
+      loadingMsg.style.cssText = 'color:#94a3b8;font-size:12px;';
+      loadingMsg.textContent = '⏳ Cargando métricas en vivo desde /api/tasks/metrics...';
+      panel.appendChild(loadingMsg);
+
+      try {
+        const res = await originalFetch('/api/tasks/metrics', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+
+        if (!res.ok) {
+          panel.innerHTML = '';
+          const errMsg = document.createElement('div');
+          errMsg.style.cssText = 'color:#f87171;font-size:12px;font-weight:600;';
+          errMsg.textContent = '⚠️ No se pudieron obtener las métricas (HTTP ' + res.status + ').';
+          panel.appendChild(errMsg);
+          return;
+        }
+
+        const data = await res.json();
+        const total = Number(data.totalTickets || 0);
+        const tech = data.technicalSupport || null;
+        const internal = data.internalCoordination || null;
+
+        panel.innerHTML = '';
+
+        // Cabecera del Dashboard KPI
+        const header = document.createElement('div');
+        header.style.cssText =
+          'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #334155;';
+
+        const titleWrap = document.createElement('div');
+        titleWrap.style.cssText = 'font-size:14px;font-weight:800;color:#f8fafc;';
+        titleWrap.textContent = '📊 Dashboard Ejecutivo KPI · Help Desk en Vivo';
+
+        const actionsWrap = document.createElement('div');
+        actionsWrap.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+        const updatedBadge = document.createElement('span');
+        updatedBadge.style.cssText = 'font-size:11px;color:#94a3b8;';
+        updatedBadge.textContent =
+          'Actualizado: ' +
+          new Date().toLocaleTimeString('es-PE', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.textContent = '🔄 Actualizar';
+        refreshBtn.style.cssText =
+          'background:#1e293b;color:#38bdf8;border:1px solid #38bdf8;border-radius:5px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;';
+        refreshBtn.addEventListener('click', loadAndRenderMetrics);
+
+        actionsWrap.appendChild(updatedBadge);
+        actionsWrap.appendChild(refreshBtn);
+        header.appendChild(titleWrap);
+        header.appendChild(actionsWrap);
+        panel.appendChild(header);
+
+        // 1. Grid de 4 Tarjetas KPI principales
+        const cardsGrid = document.createElement('div');
+        cardsGrid.style.cssText =
+          'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:12px;';
+
+        const techSub = tech
+          ? 'Técnico: ' + tech.totalTickets + ' · Interno: ' + (internal ? internal.totalTickets : 0)
+          : 'Tickets registrados en sistema';
+
+        cardsGrid.appendChild(
+          buildKpiCard('Total de Tickets', String(total), techSub, '#38bdf8'),
+        );
+        cardsGrid.appendChild(
+          buildKpiCard(
+            'Tiempo Promedio SLA',
+            Number(data.avgResolutionHours || 0).toFixed(2) + ' h',
+            'Resolución soporte técnico',
+            '#f59e0b',
+          ),
+        );
+        cardsGrid.appendChild(
+          buildKpiCard(
+            'Calificación CSAT',
+            Number(data.averageRating || 0).toFixed(2) + ' / 5.00 ⭐',
+            'Satisfacción promedio atención',
+            '#10b981',
+          ),
+        );
+        cardsGrid.appendChild(
+          buildKpiCard(
+            'Tickets Calificados',
+            String(Number(data.ratedTicketsCount || 0)),
+            'Encuestas CSAT completadas',
+            '#a855f7',
+          ),
+        );
+
+        panel.appendChild(cardsGrid);
+
+        // 2. Grid de Barras: Estado, Prioridad y Categorías (con color hexadecimal de BD)
+        const chartsGrid = document.createElement('div');
+        chartsGrid.style.cssText =
+          'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;';
+
+        const byStatus = data.byStatus || {};
+        chartsGrid.appendChild(
+          buildProgressSection(
+            'Distribución por Estado',
+            [
+              { label: 'ABIERTO', count: Number(byStatus.ABIERTO || 0), color: '#ef4444' },
+              { label: 'EN_PROCESO', count: Number(byStatus.EN_PROCESO || 0), color: '#f59e0b' },
+              { label: 'RESUELTO', count: Number(byStatus.RESUELTO || 0), color: '#3b82f6' },
+              { label: 'CERRADO', count: Number(byStatus.CERRADO || 0), color: '#10b981' },
+            ],
+            total,
+          ),
+        );
+
+        const byPriority = data.byPriority || {};
+        chartsGrid.appendChild(
+          buildProgressSection(
+            'Distribución por Prioridad',
+            [
+              { label: 'URGENTE', count: Number(byPriority.URGENTE || 0), color: '#dc2626' },
+              { label: 'ALTA', count: Number(byPriority.ALTA || 0), color: '#ea580c' },
+              { label: 'MEDIA', count: Number(byPriority.MEDIA || 0), color: '#2563eb' },
+              { label: 'BAJA', count: Number(byPriority.BAJA || 0), color: '#64748b' },
+            ],
+            total,
+          ),
+        );
+
+        const categoriesList = Array.isArray(data.byCategory) ? data.byCategory : [];
+        chartsGrid.appendChild(
+                
+          buildProgressSection(
+            'Desglose por Categoría (Color BD)',
+            categoriesList.map((cat) => ({
+              label: String(cat.name || 'Sin categoría'),
+              count: Number(cat.count || 0),
+              color: sanitizeHexColor(cat.color),
+            })),
+            total,
+          ),
+        );
+
+        panel.appendChild(chartsGrid);
+      } catch {
+        panel.innerHTML = '';
+        const netErr = document.createElement('div');
+        netErr.style.cssText = 'color:#f87171;font-size:12px;';
+        netErr.textContent = '⚠️ Error de red al consultar /api/tasks/metrics.';
+        panel.appendChild(netErr);
+      }
+    }
+
+    toggleBtn.addEventListener('click', () => {
+      switch (isOpen) {
+        case true:
+          hidePanel();
+          break;
+        default:
+          isOpen = true;
+          panel.style.display = 'block';
+          toggleBtn.textContent = '✖ Cerrar Resumen';
+          toggleBtn.style.background = '#334155';
+          void loadAndRenderMetrics();
+          break;
+      }
+    });
+
+    // v2.3 · Auto-refresco cada 30 segundos únicamente mientras el panel KPI esté abierto
+    setInterval(() => {
+      switch (true) {
+        case !swaggerUxEnabled || !isOpen:
+          break;
+        default:
+          void loadAndRenderMetrics();
+          break;
+      }
+    }, 30_000);
+
+    return { hide: hidePanel };
+  }
+
+
+
+
+
+
+
+
+
+  // [BLOQUE UI-C] Modal de Gestión Integral de Comunicados (Emitir con Plazo, Editar/Reiniciar, Cerrar con Acta y Analítica)
+  function mountBroadcastModal(triggerBtn) {
+    let overlay = document.getElementById('helpdesk-broadcast-modal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'helpdesk-broadcast-modal';
+      overlay.style.cssText = [
+        'display:none',
+        'position:fixed',
+        'inset:0',
+        'z-index:10050',
+        'background:rgba(2,6,23,0.78)',
+        'align-items:center',
+        'justify-content:center',
+        'padding:16px',
+        'font-family:system-ui,-apple-system,sans-serif',
+      ].join(';');
+      document.body.appendChild(overlay);
+    }
+
+    const hideModal = () => {
+      overlay.style.display = 'none';
+    };
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) hideModal();
+    });
+
+    async function renderModalContent() {
+      const active = getActiveSession();
+      if (!active || (active.role !== 'ADMIN' && active.role !== 'AGENTE')) {
+        hideModal();
+        return;
+      }
+
+      overlay.innerHTML = '';
+
+      const box = document.createElement('div');
+      box.style.cssText = [
+        'width:580px',
+        'max-width:96vw',
+        'max-height:90vh',
+        'overflow-y:auto',
+        'background:#0f172a',
+        'color:#f8fafc',
+        'border:1px solid #334155',
+        'border-top:4px solid #7c3aed',
+        'border-radius:12px',
+        'padding:18px 20px',
+        'box-shadow:0 20px 45px rgba(0,0,0,0.6)',
+      ].join(';');
+
+      const head = document.createElement('div');
+      head.style.cssText =
+        'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #334155;';
+
+      const titleEl = document.createElement('div');
+      titleEl.style.cssText = 'font-size:15px;font-weight:800;color:#f8fafc;';
+      titleEl.textContent = '📢 Centro de Comunicados Masivos, Actas y Analítica';
+
+      const closeX = document.createElement('button');
+      closeX.type = 'button';
+      closeX.textContent = '✖';
+      closeX.style.cssText =
+        'background:transparent;color:#94a3b8;border:none;font-size:16px;cursor:pointer;';
+      closeX.addEventListener('click', hideModal);
+
+      head.appendChild(titleEl);
+      head.appendChild(closeX);
+      box.appendChild(head);
+
+      // Sub-bloque 1: Emitir Nuevo Comunicado
+      const newSection = document.createElement('div');
+      newSection.style.cssText =
+        'background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;margin-bottom:12px;';
+
+      const sec1Title = document.createElement('div');
+      sec1Title.style.cssText =
+        'font-size:12px;font-weight:700;color:#a78bfa;margin-bottom:8px;';
+      sec1Title.textContent = '1. Emitir Nuevo Comunicado (crea ticket antecedente)';
+      newSection.appendChild(sec1Title);
+
+      const selectorsRow = document.createElement('div');
+      selectorsRow.style.cssText =
+        'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;';
+
+      const roleSel = document.createElement('select');
+      roleSel.style.cssText =
+        'width:100%;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:6px 8px;font-size:12px;';
+      [
+        { v: 'ALL', l: '👥 Todo el personal (ALL)' },
+        { v: 'AGENTE', l: '🛠️ Solo Agentes (AGENTE)' },
+        { v: 'EMPLEADO', l: '📋 Solo Colaboradores (EMPLEADO)' },
+      ].forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.v;
+        opt.textContent = o.l;
+        roleSel.appendChild(opt);
+      });
+
+      const deadlineSel = document.createElement('select');
+      deadlineSel.style.cssText =
+        'width:100%;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:6px 8px;font-size:12px;';
+      [
+        { v: '', l: '⏱️ Sin límite (cierre manual)' },
+        { v: '2', l: '⏱️ Cierre auto en 2 min (test)' },
+        { v: '15', l: '⏱️ Cierre auto en 15 minutos' },
+        { v: '30', l: '⏱️ Cierre auto en 30 minutos' },
+        { v: '60', l: '⏱️ Cierre auto en 1 hora' },
+        { v: '180', l: '⏱️ Cierre auto en 3 horas' },
+      ].forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.v;
+        opt.textContent = o.l;
+        deadlineSel.appendChild(opt);
+      });
+
+      selectorsRow.appendChild(roleSel);
+      selectorsRow.appendChild(deadlineSel);
+
+
+
+
+
+
+
+
+
+
+      
+      
+
+      const titleInput = document.createElement('input');
+      titleInput.type = 'text';
+      titleInput.placeholder =
+        'Asunto (ej. Reunión general 11:00 AM · Atención hasta 10:45 AM)';
+      titleInput.style.cssText =
+        'width:100%;box-sizing:border-box;margin-bottom:8px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:7px 10px;font-size:12px;';
+
+      const msgInput = document.createElement('textarea');
+      msgInput.rows = 3;
+      msgInput.placeholder =
+        'Mensaje detallado (ej. Hoy reunión 11am, atención al público hasta 10:45am, reprogramar pendientes al volver 3pm)...';
+      msgInput.style.cssText =
+        'width:100%;box-sizing:border-box;margin-bottom:8px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:7px 10px;font-size:12px;resize:vertical;';
+
+      const feedback = document.createElement('div');
+      feedback.style.cssText = 'font-size:11px;margin-bottom:8px;min-height:16px;';
+
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.textContent = '🚀 Difundir Comunicado Ahora';
+      sendBtn.style.cssText =
+        'background:#7c3aed;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;';
+
+      sendBtn.addEventListener('click', async () => {
+        if (titleInput.value.trim().length < 4 || msgInput.value.trim().length < 5) {
+          feedback.style.color = '#f87171';
+          feedback.textContent = '⚠️ Completa título (mín. 4 caracteres) y mensaje.';
+          return;
+        }
+        sendBtn.disabled = true;
+        sendBtn.textContent = '⏳ Enviando...';
+        try {
+          const payloadBody = {
+            targetRole: roleSel.value,
+            title: titleInput.value.trim(),
+            message: msgInput.value.trim(),
+          };
+          if (deadlineSel.value) {
+            payloadBody.expiresInMinutes = Number(deadlineSel.value);
+          }
+
+          const res = await originalFetch('/api/notifications/broadcast', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + active.token,
+            },
+            body: JSON.stringify(payloadBody),
+          });
+          const data = await res.json();
+          if (res.ok) {
+            feedback.style.color = '#34d399';
+            feedback.textContent =
+              '✅ ' +
+              data.message +
+              (data.antecedentTicket ? ' · Ticket: ' + data.antecedentTicket.code : '');
+            titleInput.value = '';
+            msgInput.value = '';
+            void loadActiveBroadcastsList(active, activeListWrap, feedback);
+            void loadBroadcastAnalytics(active, metricsWrap);
+          } else {
+            feedback.style.color = '#f87171';
+            feedback.textContent = '⚠️ ' + (data.message || 'Error al difundir.');
+          }
+        } catch {
+          feedback.style.color = '#f87171';
+          feedback.textContent = '⚠️ Error de conexión.';
+        } finally {
+          sendBtn.disabled = false;
+          sendBtn.textContent = '🚀 Difundir Comunicado Ahora';
+        }
+      });
+
+      newSection.appendChild(selectorsRow);
+      newSection.appendChild(titleInput);
+      newSection.appendChild(msgInput);
+      newSection.appendChild(feedback);
+      newSection.appendChild(sendBtn);
+      box.appendChild(newSection);
+
+      // Sub-bloque 2: Comunicados Activos
+      const activeSection = document.createElement('div');
+      activeSection.style.cssText =
+        'background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;margin-bottom:12px;';
+
+      const sec2Title = document.createElement('div');
+      sec2Title.style.cssText =
+        'font-size:12px;font-weight:700;color:#38bdf8;margin-bottom:8px;';
+      sec2Title.textContent =
+        '2. Comunicados Activos (Editar/Resetear lectura o Cerrar Manualmente)';
+      activeSection.appendChild(sec2Title);
+
+      const activeListWrap = document.createElement('div');
+      activeSection.appendChild(activeListWrap);
+      box.appendChild(activeSection);
+
+      // Sub-bloque 3: Analítica Emisor y Receptor
+      const metricsSection = document.createElement('div');
+      metricsSection.style.cssText =
+        'background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;';
+
+      const sec3Title = document.createElement('div');
+      sec3Title.style.cssText =
+        'font-size:12px;font-weight:700;color:#34d399;margin-bottom:8px;';
+      sec3Title.textContent = '3. Analítica de Lectura · Emisor y Receptor';
+      metricsSection.appendChild(sec3Title);
+
+      const metricsWrap = document.createElement('div');
+      metricsWrap.style.cssText = 'font-size:11px;color:#cbd5e1;';
+      metricsSection.appendChild(metricsWrap);
+      box.appendChild(metricsSection);
+
+      overlay.appendChild(box);
+      overlay.style.display = 'flex';
+
+      void loadActiveBroadcastsList(active, activeListWrap, feedback);
+      void loadBroadcastAnalytics(active, metricsWrap);
+    }
+
+    async function loadBroadcastAnalytics(active, container) {
+      container.innerHTML = '';
+      const loading = document.createElement('div');
+      loading.style.color = '#94a3b8';
+      loading.textContent = 'Cargando métricas Emisor / Receptor...';
+      container.appendChild(loading);
+
+      try {
+        const res = await originalFetch('/api/notifications/broadcast/metrics', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (!res.ok) return;
+        const m = await res.json();
+        container.innerHTML = '';
+
+        const sumLine = document.createElement('div');
+        sumLine.style.cssText = 'font-weight:700;color:#f8fafc;margin-bottom:6px;';
+        sumLine.textContent =
+          'Emitidos: ' +
+          m.summary.totalBroadcasts +
+          ' · Abiertos: ' +
+          m.summary.openBroadcasts +
+          ' · Cierre Manual: ' +
+          m.summary.closedManualBroadcasts +
+          ' · Cierre Auto: ' +
+          m.summary.closedAutoBroadcasts +
+          ' · Lectura Global: ' +
+          m.summary.overallReadPercentage +
+          '%';
+        container.appendChild(sumLine);
+
+        if (Array.isArray(m.bySender) && m.bySender.length > 0) {
+          const sHead = document.createElement('div');
+          sHead.style.cssText = 'color:#a78bfa;font-weight:700;margin-top:4px;';
+          sHead.textContent = 'Emisores:';
+          container.appendChild(sHead);
+
+          m.bySender.forEach((s) => {
+            const row = document.createElement('div');
+            row.textContent =
+              '• ' +
+              s.name +
+              ' (' +
+              s.role +
+              '): ' +
+              s.issuedCount +
+              ' emitido(s) · ' +
+              s.readRatePercentage +
+              '% leído (Manual: ' +
+              s.closedManualCount +
+              ', Auto: ' +
+              s.closedAutoCount +
+              ')';
+            container.appendChild(row);
+          });
+        }
+
+        if (Array.isArray(m.byReceiver) && m.byReceiver.length > 0) {
+          const rHead = document.createElement('div');
+          rHead.style.cssText = 'color:#38bdf8;font-weight:700;margin-top:6px;';
+          rHead.textContent = 'Receptores (Cumplimiento):';
+          container.appendChild(rHead);
+
+          m.byReceiver.forEach((r) => {
+            const row = document.createElement('div');
+            row.textContent =
+              '• ' +
+              r.name +
+              ' (' +
+              r.role +
+              '): ' +
+              r.confirmedCount +
+              '/' +
+              r.receivedCount +
+              ' confirmados (' +
+              r.compliancePercentage +
+              '%)';
+            container.appendChild(row);
+          });
+        }
+      } catch {}
+    }
+      
+
+
+
+
+
+
+
+        
+      
+    
+
+    async function loadActiveBroadcastsList(active, container, feedbackEl) {
+      container.innerHTML = '';
+      const loading = document.createElement('div');
+      loading.style.cssText = 'font-size:11px;color:#94a3b8;';
+      loading.textContent = 'Cargando comunicados abiertos...';
+      container.appendChild(loading);
+
+      try {
+        const res = await originalFetch('/api/tasks?status=EN_PROCESO&limit=30', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (!res.ok) return;
+        const payload = await res.json();
+        const broadcasts = (Array.isArray(payload.data) ? payload.data : []).filter(
+          (t) => typeof t.title === 'string' && t.title.startsWith('[COMUNICADO'),
+        );
+
+        container.innerHTML = '';
+        if (broadcasts.length === 0) {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'font-size:11px;color:#94a3b8;';
+          empty.textContent = 'No hay comunicados abiertos pendientes de cierre.';
+          container.appendChild(empty);
+          return;
+        }
+
+        broadcasts.forEach((b) => {
+          const card = document.createElement('div');
+          card.style.cssText =
+            'background:#0f172a;border:1px solid #334155;border-radius:6px;padding:8px 10px;margin-bottom:8px;';
+
+          const header = document.createElement('div');
+          header.style.cssText =
+            'font-size:12px;font-weight:700;color:#fde68a;margin-bottom:4px;';
+          header.textContent = b.code + ' · ' + b.title;
+
+          const parts = (b.description || '').split('\\n\\n---\\n');
+          const bodyPreview = document.createElement('div');
+          bodyPreview.style.cssText =
+            'font-size:11px;color:#cbd5e1;margin-bottom:4px;white-space:pre-line;';
+          bodyPreview.textContent = parts[0] || '';
+
+          const metaPreview = document.createElement('div');
+          metaPreview.style.cssText =
+            'font-size:10px;color:#94a3b8;margin-bottom:8px;';
+          metaPreview.textContent = parts[1] || '';
+
+          const btnRow = document.createElement('div');
+          btnRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+
+          const editResetBtn = document.createElement('button');
+          editResetBtn.type = 'button';
+          editResetBtn.textContent = '🔄 Editar y Reiniciar Lectura';
+          editResetBtn.style.cssText =
+            'background:#d97706;color:#fff;border:none;border-radius:5px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;';
+          editResetBtn.addEventListener('click', async () => {
+            const newMsg = window.prompt(
+              'Ingresa el nuevo mensaje actualizado (reiniciará la alerta de lectura para todo el personal):',
+              bodyPreview.textContent,
+            );
+            if (!newMsg || newMsg.trim().length < 5) return;
+            editResetBtn.disabled = true;
+            const r = await originalFetch(
+              '/api/notifications/broadcast/' + encodeURIComponent(b.id),
+              {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: 'Bearer ' + active.token,
+                },
+                body: JSON.stringify({ message: newMsg.trim() }),
+              },
+            );
+            const d = await r.json();
+            feedbackEl.style.color = r.ok ? '#34d399' : '#f87171';
+            feedbackEl.textContent = (r.ok ? '✅ ' : '⚠️ ') + (d.message || '');
+            void loadActiveBroadcastsList(active, container, feedbackEl);
+          });
+
+          const closeActaBtn = document.createElement('button');
+          closeActaBtn.type = 'button';
+          closeActaBtn.textContent = '📋 Cerrar Manualmente y Generar Acta';
+          closeActaBtn.style.cssText =
+            'background:#059669;color:#fff;border:none;border-radius:5px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;';
+          closeActaBtn.addEventListener('click', async () => {
+            const note = window.prompt(
+              'Nota final opcional para el Acta de Cierre Manual:',
+              'Reunión finalizada. Se reanuda atención normal.',
+            );
+            if (note === null) return;
+            closeActaBtn.disabled = true;
+            const r = await originalFetch(
+              '/api/notifications/broadcast/' + encodeURIComponent(b.id) + '/close',
+              {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: 'Bearer ' + active.token,
+                },
+                body: JSON.stringify({ closingNote: note }),
+              },
+            );
+            const d = await r.json();
+            feedbackEl.style.color = r.ok ? '#34d399' : '#f87171';
+            feedbackEl.textContent = (r.ok ? '✅ ' : '⚠️ ') + (d.message || '');
+            void loadActiveBroadcastsList(active, container, feedbackEl);
+          });
+
+          btnRow.appendChild(editResetBtn);
+          btnRow.appendChild(closeActaBtn);
+          card.appendChild(header);
+          card.appendChild(bodyPreview);
+          if (metaPreview.textContent) card.appendChild(metaPreview);
+          card.appendChild(btnRow);
+          container.appendChild(card);
+        });
+      } catch {}
+    }
+
+    triggerBtn.addEventListener('click', () => {
+      void renderModalContent();
+    });
+
+    return { hide: hideModal };
+  }
+
+
+
+
+
+
+
 
 
 
@@ -1881,6 +2844,8 @@ export const swaggerCustomJsStr = `
     setTimeout(() => {
       syncSwaggerUxFlag();
       setInterval(syncSwaggerUxFlag, 15_000);
+      syncSwaggerSectionsVisibility();
+      setInterval(syncSwaggerSectionsVisibility, 15_000);
       loadSessionPolicyFromApi();
       mountSessionToolbar();
       mountQuickEndpointSearchBar();
