@@ -86,11 +86,12 @@ export const swaggerCustomJsStr = `
           const metaBox = wrapper.querySelector('.custom-extracted-meta');
 
           if (descCell && metaBox) {
-            Array.from(metaBox.children).forEach((node) => {
+            metaBox.querySelectorAll('h5, pre').forEach((node) => {
               descCell.appendChild(node);
             });
             metaBox.remove();
           }
+
 
           wrapper.classList.remove('custom-live-wrapper');
           Array.from(wrapper.children).forEach((child) => {
@@ -163,16 +164,23 @@ export const swaggerCustomJsStr = `
             case 'response headers':
             case 'request duration': {
               const siblingContent = h5.nextElementSibling;
-              metaBox.appendChild(h5);
+              const subWrap = document.createElement('div');
+              subWrap.className =
+                title === 'request duration'
+                  ? 'custom-duration-block'
+                  : 'custom-headers-block';
+              subWrap.appendChild(h5);
               if (siblingContent && siblingContent.tagName !== 'H5') {
-                metaBox.appendChild(siblingContent);
+                subWrap.appendChild(siblingContent);
               }
+              metaBox.appendChild(subWrap);
               break;
             }
             default:
               break;
           }
         });
+
 
         if (metaBox.children.length > 0) {
           wrapper.appendChild(metaBox);
@@ -348,10 +356,71 @@ export const swaggerCustomJsStr = `
   // v2.2 · Estado del filtro de texto para el buscador instantáneo de endpoints (Ctrl + K)
   let currentSearchQuery = '';
 
-  // review: Filtra visualmente los endpoints según el rol activo y el texto de búsqueda (v2.2)
+  // review: Filtra visualmente los endpoints según el rol activo, búsqueda y Modo Enfoque (v2.4)
   function filterSwaggerByRole(role) {
     const sections = document.querySelectorAll('.opblock-tag-section');
     const query = currentSearchQuery.trim().toLowerCase();
+    const openOps = swaggerUxEnabled
+      ? Array.from(document.querySelectorAll('.opblock.is-open'))
+      : [];
+    const isFocusMode = openOps.length > 0;
+
+    // v2.4 · Banner superior discreto mientras el Modo Enfoque está activo
+    let focusBanner = document.getElementById('helpdesk-focus-banner');
+    if (isFocusMode) {
+      if (!focusBanner) {
+        focusBanner = document.createElement('div');
+        focusBanner.id = 'helpdesk-focus-banner';
+        focusBanner.className = 'wrapper';
+        focusBanner.style.cssText = [
+          'margin:6px auto 10px auto',
+          'padding:7px 14px',
+          'background:#1e293b',
+          'border:1px solid #38bdf8',
+          'border-radius:8px',
+          'display:flex',
+          'align-items:center',
+          'justify-content:space-between',
+          'font-size:12px',
+          'color:#e2e8f0',
+        ].join(';');
+
+        const msg = document.createElement('span');
+        msg.textContent =
+          '🎯 Modo Enfoque activo: mostrando únicamente el endpoint en uso.';
+
+        const exitBtn = document.createElement('button');
+        exitBtn.type = 'button';
+        exitBtn.textContent = '↩️ Ver todos mis endpoints';
+        exitBtn.style.cssText = [
+          'background:#0284c7',
+          'color:#ffffff',
+          'border:none',
+          'border-radius:5px',
+          'padding:4px 10px',
+          'font-size:11px',
+          'font-weight:700',
+          'cursor:pointer',
+        ].join(';');
+        exitBtn.addEventListener('click', () => {
+          collapseAllOpenEndpoints();
+        });
+
+        focusBanner.appendChild(msg);
+        focusBanner.appendChild(exitBtn);
+
+        const searchWrap = document.getElementById('helpdesk-quick-search-wrap');
+        if (searchWrap && searchWrap.parentElement) {
+          searchWrap.parentElement.insertBefore(
+            focusBanner,
+            searchWrap.nextSibling,
+          );
+        }
+      }
+      focusBanner.style.display = 'flex';
+    } else if (focusBanner) {
+      focusBanner.style.display = 'none';
+    }
 
     sections.forEach((section) => {
       switch (true) {
@@ -369,6 +438,14 @@ export const swaggerCustomJsStr = `
       let visibleOpsCount = 0;
 
       opblocks.forEach((op) => {
+        // v2.4 · Si hay un endpoint abierto (Modo Enfoque), ocultar todos los demás
+        if (isFocusMode) {
+          const isThisOpen = op.classList.contains('is-open');
+          op.style.display = isThisOpen ? '' : 'none';
+          if (isThisOpen) visibleOpsCount++;
+          return;
+        }
+
         const rawDesc = (
           op.querySelector('.opblock-summary-description')?.textContent || ''
         )
@@ -489,6 +566,9 @@ export const swaggerCustomJsStr = `
           if (opsPill) opsPill.style.display = 'none';
           if (idleBadge) idleBadge.style.display = 'none';
 
+          const focusBanner = document.getElementById('helpdesk-focus-banner');
+          if (focusBanner) focusBanner.style.display = 'none';
+
           // v2.2 · Reversión completa al modo nativo: elimina selectores de agentes y vistas previas CSV
           document
             .querySelectorAll('.helpdesk-agent-picker, .helpdesk-csv-preview')
@@ -515,13 +595,39 @@ export const swaggerCustomJsStr = `
 
 
 
-
   // v2.3 · Aplica reglas CSS dinámicas según la configuración granular de .env y PATCH /api/swagger-ux/sections
+  const USER_SECTIONS_KEY = 'helpdesk_swagger_sections_v1';
+
+  function getUserSectionsPref(userId) {
+    if (!userId) return null;
+    try {
+      const all = JSON.parse(localStorage.getItem(USER_SECTIONS_KEY) || '{}');
+      return all[userId] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveUserSectionsPref(userId, cfg) {
+    if (!userId || !cfg) return;
+    try {
+      const all = JSON.parse(localStorage.getItem(USER_SECTIONS_KEY) || '{}');
+      all[userId] = cfg;
+      localStorage.setItem(USER_SECTIONS_KEY, JSON.stringify(all));
+    } catch {}
+  }
+
+  // v2.4 · Aplica visibilidad granular priorizando la preferencia guardada del usuario logueado sobre .env
   async function syncSwaggerSectionsVisibility() {
     try {
-      const res = await originalFetch('/api/swagger-ux/sections');
-      if (!res.ok) return;
-      const cfg = await res.json();
+      const active = getActiveSession();
+      let cfg = active ? getUserSectionsPref(active.userId) : null;
+
+      if (!cfg) {
+        const res = await originalFetch('/api/swagger-ux/sections');
+        if (!res.ok) return;
+        cfg = await res.json();
+      }
 
       let styleEl = document.getElementById('swagger-sections-visibility');
       if (!styleEl) {
@@ -529,6 +635,7 @@ export const swaggerCustomJsStr = `
         styleEl.id = 'swagger-sections-visibility';
         document.head.appendChild(styleEl);
       }
+
 
       const rules = [];
       if (cfg.showCurl === false) {
@@ -548,12 +655,17 @@ export const swaggerCustomJsStr = `
       }
       if (cfg.showResponseBody === false) {
         rules.push(
-          '.swagger-ui table.live-responses-table td.response-col_description > div:not(.custom-extracted-meta) { display: none !important; }',
+          '.swagger-ui table.live-responses-table td.response-col_description > div:has(.highlight-code), .swagger-ui table.live-responses-table td.response-col_description > h5:first-of-type { display: none !important; }',
         );
       }
       if (cfg.showResponseHeaders === false) {
         rules.push(
-          '.swagger-ui .custom-extracted-meta { display: none !important; }',
+          '.swagger-ui .custom-headers-block { display: none !important; }',
+        );
+      }
+      if (cfg.showRequestDuration === false) {
+        rules.push(
+          '.swagger-ui .custom-duration-block { display: none !important; }',
         );
       }
       if (cfg.showResponsesSpec === false) {
@@ -565,8 +677,6 @@ export const swaggerCustomJsStr = `
       styleEl.textContent = rules.join(' ');
     } catch {}
   }
-
-
 
 
 
@@ -668,13 +778,23 @@ export const swaggerCustomJsStr = `
 
     let response = await originalFetch(input, init);
 
-    // review: v2.1 · Si el access_token expiró (401) pero hubo actividad humana reciente, renovar y reintentar 1 vez
-    if (response.status === 401 && active && active.refreshToken && !isAuthPublicRoute) {
-      const renewedToken = await trySilentTokenRefresh(active);
+    // review: v2.1 a v2.4 · Si el access_token expiró (401), intentar renovar silenciosamente; si falla, limpiar sesión caducada
+    if (response.status === 401 && active && !isAuthPublicRoute) {
+      const renewedToken = active.refreshToken
+        ? await trySilentTokenRefresh(active)
+        : null;
+
       if (renewedToken) {
         const retryHeaders = new Headers(init.headers || {});
         retryHeaders.set('Authorization', 'Bearer ' + renewedToken);
         response = await originalFetch(input, { ...init, headers: retryHeaders });
+      } else {
+        const vault = getSessionsVault();
+        delete vault[active.userId];
+        saveSessionsVault(vault);
+        setCurrentUserId('');
+        applySwaggerAuth('');
+        collapseAllOpenEndpoints();
       }
     }
 
@@ -699,6 +819,8 @@ export const swaggerCustomJsStr = `
           saveSessionsVault(vault);
           setCurrentUserId(data.user.id);
           applySwaggerAuth(data.access_token);
+
+          void syncSwaggerSectionsVisibility();
           // v2.2 · Colapsa el formulario de login tras autenticarse correctamente
           if (swaggerUxEnabled) {
             setTimeout(collapseLoginEndpoints, 150);
@@ -723,14 +845,30 @@ export const swaggerCustomJsStr = `
       } catch {}
     }
 
-    // review: v2.1 & v2.3 · Sincroniza al instante si el ADMIN activa o desactiva /api/swagger-ux o /api/swagger-ux/sections
+    
+    // review: v2.1, v2.3 & v2.4 · Sincroniza al instante y guarda preferencia por usuario
     if (url.includes('/swagger-ux') && response.ok) {
+      if (
+        url.includes('/swagger-ux/sections') &&
+        (init.method || 'GET').toUpperCase() === 'PATCH'
+      ) {
+        try {
+          const cloned = response.clone();
+          const data = await cloned.json();
+          const currentUser = getActiveSession();
+          if (currentUser && data?.sections) {
+            saveUserSectionsPref(currentUser.userId, data.sections);
+          }
+        } catch {}
+      }
       void syncSwaggerUxFlag();
       void syncSwaggerSectionsVisibility();
     }
 
     return response;
   };
+
+
 
 
   // v2.2 · Minimiza (colapsa) todos los endpoints abiertos en Swagger al cerrar sesión o expirar por inactividad
@@ -764,9 +902,6 @@ export const swaggerCustomJsStr = `
     bar.id = 'helpdesk-session-bar';
     bar.style.cssText =
 
-
-
-
     'display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;color:#fff;font-size:12px;';
 
     const statusBadge = document.createElement('span');
@@ -782,9 +917,11 @@ export const swaggerCustomJsStr = `
       const selectedId = e.target.value;
       if (!selectedId) return;
       const vault = getSessionsVault();
+      
       if (vault[selectedId]) {
         setCurrentUserId(selectedId);
         applySwaggerAuth(vault[selectedId].token);
+        void syncSwaggerSectionsVisibility();
       }
     });
 
@@ -814,7 +951,6 @@ export const swaggerCustomJsStr = `
     logoutBtn.style.cssText =
       'padding:4px 10px;border-radius:6px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-weight:600;';
 
-
     // review: v2.1 · Cierra la sesión local y revoca el refreshToken en PostgreSQL
     logoutBtn.addEventListener('click', () => {
       const currentId = getCurrentUserId();
@@ -836,8 +972,6 @@ export const swaggerCustomJsStr = `
       // v2.2 · Colapsa todos los endpoints abiertos al salir manualmente
       collapseAllOpenEndpoints();
     });
-
-
 
     bar.appendChild(statusBadge);
     bar.appendChild(quickSelect);
@@ -901,11 +1035,10 @@ export const swaggerCustomJsStr = `
     });
   }
 
-
-
-    // review: Observador DOM que aplica mejoras UX, compacta cajas JSON, autocompleta /users/me y renderiza CSV
+    // review: Observador DOM que aplica Modo Enfoque, mejoras UX, compacta cajas JSON, autocompleta /users/me y renderiza CSV
     const uiObserver = new MutationObserver(() => {
-      // v2.2 · Asegura que la barra de búsqueda Ctrl + K se monte aunque Swagger renderice tarde
+      const currentActive = getActiveSession();
+      filterSwaggerByRole(currentActive ? currentActive.role : null);
       mountQuickEndpointSearchBar();
       injectSwaggerUxStyles();
       compactShortRequestBodies();
@@ -1907,15 +2040,17 @@ export const swaggerCustomJsStr = `
         : '';
     };
 
+    
     input.addEventListener('input', applySearchFilter);
 
     clearBtn.addEventListener('click', () => {
+      collapseAllOpenEndpoints();
       input.value = '';
       applySearchFilter();
       input.focus();
     });
 
-    // v2.2 · Atajos de teclado Ctrl + K para enfocar y Escape para limpiar
+    // v2.2 & v2.4.1 · Atajos de teclado Ctrl + K para enfocar y Escape para limpiar filtro y salir del endpoint abierto
     window.addEventListener('keydown', (e) => {
       if (!swaggerUxEnabled) return;
 
@@ -1925,15 +2060,20 @@ export const swaggerCustomJsStr = `
           input.focus();
           input.select();
           break;
-        case e.key === 'Escape' && document.activeElement === input:
+        case e.key === 'Escape' &&
+          (document.activeElement === input ||
+            Boolean(document.querySelector('.opblock.is-open'))):
+          collapseAllOpenEndpoints();
           input.value = '';
           applySearchFilter();
-          input.blur();
+          if (document.activeElement === input) input.blur();
           break;
         default:
           break;
       }
     });
+
+
     wrap.appendChild(icon);
     wrap.appendChild(input);
     wrap.appendChild(countBadge);
@@ -2025,11 +2165,43 @@ export const swaggerCustomJsStr = `
           break;
       }
     }, 1000);
+
+
+
+
+    // v2.4.1 · Al abrir cualquier endpoint, escribe su ruta en el buscador superior; al cerrarlo, limpia el filtro
+    function bindAutoSearchOnEndpointToggle(inputEl, applySearchFn) {
+      if (document.body.dataset.autoSearchBound === 'true') return;
+      document.body.dataset.autoSearchBound = 'true';
+
+      document.addEventListener('click', (e) => {
+        if (!swaggerUxEnabled) return;
+        const summary = e.target.closest('.opblock-summary');
+        if (!summary) return;
+
+        const opblock = summary.closest('.opblock');
+        if (!opblock) return;
+
+        setTimeout(() => {
+          const isNowOpen = opblock.classList.contains('is-open');
+          const pathText = (
+            opblock.querySelector('.opblock-summary-path')?.textContent || ''
+          ).trim();
+
+          if (isNowOpen && pathText) {
+            inputEl.value = pathText;
+            applySearchFn();
+          } else if (!document.querySelector('.opblock.is-open')) {
+            inputEl.value = '';
+            applySearchFn();
+          }
+        }, 60);
+      });
+    }
+
+    bindAutoSearchOnEndpointToggle(input, applySearchFilter);
+
   }
-
-
-
-
 
 
 
@@ -2396,8 +2568,11 @@ export const swaggerCustomJsStr = `
 
       overlay.innerHTML = '';
 
+
+
       const box = document.createElement('div');
       box.style.cssText = [
+        'position:fixed',
         'width:580px',
         'max-width:96vw',
         'max-height:90vh',
@@ -2411,9 +2586,51 @@ export const swaggerCustomJsStr = `
         'box-shadow:0 20px 45px rgba(0,0,0,0.6)',
       ].join(';');
 
+      
       const head = document.createElement('div');
+      head.title = 'Arrastra desde aquí para mover esta ventana';
       head.style.cssText =
-        'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #334155;';
+        'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #334155;cursor:grab;user-select:none;';
+
+      // v2.4.1 · Permite arrastrar libremente el modal desde su barra de título y al volver a abrirlo siempre inicia centrado
+      const dragAbort = new AbortController();
+      let draggingBox = false;
+      let startX = 0;
+      let startY = 0;
+
+      head.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button')) return;
+        draggingBox = true;
+        const rect = box.getBoundingClientRect();
+        box.style.left = rect.left + 'px';
+        box.style.top = rect.top + 'px';
+        box.style.margin = '0';
+        startX = e.clientX - rect.left;
+        startY = e.clientY - rect.top;
+        head.style.cursor = 'grabbing';
+      });
+
+      window.addEventListener(
+        'mousemove',
+        (e) => {
+          if (!draggingBox) return;
+          const maxLeft = Math.max(8, window.innerWidth - box.offsetWidth - 8);
+          const maxTop = Math.max(8, window.innerHeight - box.offsetHeight - 8);
+          box.style.left = Math.min(maxLeft, Math.max(8, e.clientX - startX)) + 'px';
+          box.style.top = Math.min(maxTop, Math.max(8, e.clientY - startY)) + 'px';
+        },
+        { signal: dragAbort.signal },
+      );
+
+      window.addEventListener(
+        'mouseup',
+        () => {
+          if (!draggingBox) return;
+          draggingBox = false;
+          head.style.cursor = 'grab';
+        },
+        { signal: dragAbort.signal },
+      );
 
       const titleEl = document.createElement('div');
       titleEl.style.cssText = 'font-size:15px;font-weight:800;color:#f8fafc;';
@@ -2424,7 +2641,11 @@ export const swaggerCustomJsStr = `
       closeX.textContent = '✖';
       closeX.style.cssText =
         'background:transparent;color:#94a3b8;border:none;font-size:16px;cursor:pointer;';
-      closeX.addEventListener('click', hideModal);
+      closeX.addEventListener('click', () => {
+        dragAbort.abort();
+        hideModal();
+      });
+
 
       head.appendChild(titleEl);
       head.appendChild(closeX);
@@ -2532,7 +2753,8 @@ export const swaggerCustomJsStr = `
             payloadBody.expiresInMinutes = Number(deadlineSel.value);
           }
 
-          const res = await originalFetch('/api/notifications/broadcast', {
+          //const res = await originalFetch('/api/notifications/broadcast', {
+          const res = await window.fetch('/api/notifications/broadcast', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -2618,10 +2840,9 @@ export const swaggerCustomJsStr = `
       container.appendChild(loading);
 
       try {
-        const res = await originalFetch('/api/notifications/broadcast/metrics', {
-          headers: { Authorization: 'Bearer ' + active.token },
-        });
+        const res = await window.fetch('/api/notifications/broadcast/metrics');
         if (!res.ok) return;
+
         const m = await res.json();
         container.innerHTML = '';
 
@@ -2712,10 +2933,9 @@ export const swaggerCustomJsStr = `
       container.appendChild(loading);
 
       try {
-        const res = await originalFetch('/api/tasks?status=EN_PROCESO&limit=30', {
-          headers: { Authorization: 'Bearer ' + active.token },
-        });
+        const res = await window.fetch('/api/tasks?status=EN_PROCESO&limit=30');
         if (!res.ok) return;
+
         const payload = await res.json();
         const broadcasts = (Array.isArray(payload.data) ? payload.data : []).filter(
           (t) => typeof t.title === 'string' && t.title.startsWith('[COMUNICADO'),
@@ -2765,18 +2985,19 @@ export const swaggerCustomJsStr = `
               bodyPreview.textContent,
             );
             if (!newMsg || newMsg.trim().length < 5) return;
-            editResetBtn.disabled = true;
-            const r = await originalFetch(
-              '/api/notifications/broadcast/' + encodeURIComponent(b.id),
-              {
+              editResetBtn.disabled = true;
+
+              const r = await window.fetch(
+                '/api/notifications/broadcast/' + encodeURIComponent(b.id),
+                {
                 method: 'PATCH',
                 headers: {
                   'Content-Type': 'application/json',
-                  Authorization: 'Bearer ' + active.token,
                 },
                 body: JSON.stringify({ message: newMsg.trim() }),
               },
             );
+
             const d = await r.json();
             feedbackEl.style.color = r.ok ? '#34d399' : '#f87171';
             feedbackEl.textContent = (r.ok ? '✅ ' : '⚠️ ') + (d.message || '');
@@ -2795,17 +3016,18 @@ export const swaggerCustomJsStr = `
             );
             if (note === null) return;
             closeActaBtn.disabled = true;
-            const r = await originalFetch(
+
+            const r = await window.fetch(
               '/api/notifications/broadcast/' + encodeURIComponent(b.id) + '/close',
               {
                 method: 'PATCH',
                 headers: {
                   'Content-Type': 'application/json',
-                  Authorization: 'Bearer ' + active.token,
                 },
                 body: JSON.stringify({ closingNote: note }),
               },
             );
+
             const d = await r.json();
             feedbackEl.style.color = r.ok ? '#34d399' : '#f87171';
             feedbackEl.textContent = (r.ok ? '✅ ' : '⚠️ ') + (d.message || '');

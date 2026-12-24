@@ -1,6 +1,8 @@
 // src/app.service.ts
 
 import { Injectable } from '@nestjs/common';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export interface SwaggerSectionsVisibility {
   showCurl: boolean;
@@ -8,14 +10,26 @@ export interface SwaggerSectionsVisibility {
   showServerResponse: boolean;
   showResponseBody: boolean;
   showResponseHeaders: boolean;
+  showRequestDuration: boolean;
   showResponsesSpec: boolean;
 }
 
 @Injectable()
 export class AppService {
+  // review: v2.4 · Archivo local para persistir la última configuración de secciones elegida por el ADMIN
+  private readonly sectionsFilePath = join(
+    process.cwd(),
+    'data',
+    'swagger-sections.json',
+  );
+
   // review: Estado vivo de mejoras UX de Swagger inicializado desde .env (ENABLE_SWAGGER_CUSTOM_UX)
   private swaggerCustomUxEnabled =
     process.env['ENABLE_SWAGGER_CUSTOM_UX'] !== 'false';
+
+  // review: v2.3 & v2.4 · Visibilidad granular cargada desde disco (o .env si es la primera vez)
+  private swaggerSections: SwaggerSectionsVisibility =
+    this.loadSwaggerSections();
 
   private parseEnvBool(key: string, fallback = true): boolean {
     const raw = process.env[key];
@@ -23,18 +37,73 @@ export class AppService {
     return raw.trim().toLowerCase() !== 'false';
   }
 
-  // review: v2.3 · Visibilidad granular de cajas en Swagger UI inicializada desde .env
-  private swaggerSections: SwaggerSectionsVisibility = {
-    showCurl: this.parseEnvBool('SWAGGER_SHOW_CURL', true),
-    showRequestUrl: this.parseEnvBool('SWAGGER_SHOW_REQUEST_URL', true),
-    showServerResponse: this.parseEnvBool('SWAGGER_SHOW_SERVER_RESPONSE', true),
-    showResponseBody: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_BODY', true),
-    showResponseHeaders: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_HEADERS', true),
-    showResponsesSpec: this.parseEnvBool('SWAGGER_SHOW_RESPONSES_SPEC', true),
-  };
+  private getDefaultSectionsFromEnv(): SwaggerSectionsVisibility {
+    return {
+      showCurl: this.parseEnvBool('SWAGGER_SHOW_CURL', true),
+      showRequestUrl: this.parseEnvBool('SWAGGER_SHOW_REQUEST_URL', true),
+      showServerResponse: this.parseEnvBool('SWAGGER_SHOW_SERVER_RESPONSE', true),
+      showResponseBody: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_BODY', true),
+      showResponseHeaders: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_HEADERS', true),
+      showRequestDuration: this.parseEnvBool('SWAGGER_SHOW_REQUEST_DURATION', true),
+      showResponsesSpec: this.parseEnvBool('SWAGGER_SHOW_RESPONSES_SPEC', true),
+    };
+  }
+
+  private loadSwaggerSections(): SwaggerSectionsVisibility {
+    const defaults = this.getDefaultSectionsFromEnv();
+    try {
+      if (existsSync(this.sectionsFilePath)) {
+        const parsed = JSON.parse(
+          readFileSync(this.sectionsFilePath, 'utf8'),
+        ) as Partial<SwaggerSectionsVisibility>;
+        return {
+          showCurl:
+            typeof parsed.showCurl === 'boolean'
+              ? parsed.showCurl
+              : defaults.showCurl,
+          showRequestUrl:
+            typeof parsed.showRequestUrl === 'boolean'
+              ? parsed.showRequestUrl
+              : defaults.showRequestUrl,
+          showServerResponse:
+            typeof parsed.showServerResponse === 'boolean'
+              ? parsed.showServerResponse
+              : defaults.showServerResponse,
+          showResponseBody:
+            typeof parsed.showResponseBody === 'boolean'
+              ? parsed.showResponseBody
+              : defaults.showResponseBody,
+          showResponseHeaders:
+            typeof parsed.showResponseHeaders === 'boolean'
+              ? parsed.showResponseHeaders
+              : defaults.showResponseHeaders,
+          showRequestDuration:
+            typeof parsed.showRequestDuration === 'boolean'
+              ? parsed.showRequestDuration
+              : defaults.showRequestDuration,
+          showResponsesSpec:
+            typeof parsed.showResponsesSpec === 'boolean'
+              ? parsed.showResponsesSpec
+              : defaults.showResponsesSpec,
+        };
+      }
+    } catch {}
+    return defaults;
+  }
+
+  private persistSwaggerSections(): void {
+    try {
+      mkdirSync(dirname(this.sectionsFilePath), { recursive: true });
+      writeFileSync(
+        this.sectionsFilePath,
+        JSON.stringify(this.swaggerSections, null, 2),
+        'utf8',
+      );
+    } catch {}
+  }
 
   getHello(): string {
-    return 'Help Desk Interno API v2.3 operativa';
+    return 'Help Desk Interno API v2.4.0 operativa';
   }
 
   getSwaggerUxStatus() {
@@ -67,7 +136,7 @@ export class AppService {
     return { ...this.swaggerSections };
   }
 
-  // review: v2.3 · Actualiza en vivo qué cajas de Swagger UI se muestran u ocultan
+  // review: v2.3 & v2.4 · Actualiza en vivo qué cajas de Swagger UI se muestran u ocultan y lo guarda en disco
   setSwaggerSections(
     patch: Partial<SwaggerSectionsVisibility>,
   ): SwaggerSectionsVisibility {
@@ -77,6 +146,7 @@ export class AppService {
         Object.entries(patch).filter(([, v]) => typeof v === 'boolean'),
       ),
     };
+    this.persistSwaggerSections();
     return this.getSwaggerSections();
   }
 }

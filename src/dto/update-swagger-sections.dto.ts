@@ -38,13 +38,23 @@ export class UpdateSwaggerSectionsDto {
 
   @ApiPropertyOptional({
     example: true,
-    description: 'Mostrar sub-bloque Response headers y Request duration',
+    description: 'Mostrar sub-bloque Response headers',
   })
   @IsOptional()
   @IsBoolean({
     message: 'showResponseHeaders debe ser booleano (true o false).',
   })
   showResponseHeaders?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Mostrar bloque Request duration (tiempo de respuesta en ms)',
+  })
+  @IsOptional()
+  @IsBoolean({
+    message: 'showRequestDuration debe ser booleano (true o false).',
+  })
+  showRequestDuration?: boolean;
 
   @ApiPropertyOptional({
     example: true,
