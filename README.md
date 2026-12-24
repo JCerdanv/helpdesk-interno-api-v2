@@ -1,4 +1,4 @@
-# Help Desk Interno API v2.3.0 — Backend
+# Help Desk Interno API v2.4.1 — Backend
 
 API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, comunicados masivos con acuse de recibo y cierre automático (`@Cron`), trazabilidad de auditoría atómica, métricas de rendimiento separadas, monitoreo de personal en línea y notificaciones operativas en tiempo real.
 
@@ -9,7 +9,7 @@ API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreS
 * **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript (ESM nativo)
 * **Base de Datos & ORM:** PostgreSQL 15+ (compatible con Supabase Pooler) · Prisma ORM 8 (`@prisma/orm-postgres`)
 * **Seguridad, Tareas Programadas & Validación:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · `@nestjs/schedule` (`@Cron`) · `bcryptjs` · `class-validator`
-* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, buscador instantáneo (`Ctrl + K`), **Dashboard KPI en vivo (`📊 Resumen en Vivo`)**, **Centro de Comunicados Masivos (`📢 Comunicado`)**, control granular de secciones (`GET/PATCH /api/swagger-ux/sections`) y pastillas flotantes arrastrables
+* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, buscador instantáneo (`Ctrl + K`), **Modo Enfoque automático con auto-filtrado al abrir endpoints**, **Dashboard KPI en vivo (`📊 Resumen en Vivo`)**, **Centro de Comunicados Masivos arrastrable (`📢 Comunicado`)**, control granular persistente de secciones (`GET/PATCH /api/swagger-ux/sections`) y pastillas flotantes arrastrables
 * **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes), `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`) y `LastSeenInterceptor` (rastreo de actividad en línea)
 
 ---
@@ -164,7 +164,7 @@ erDiagram
    pnpm run start:dev
    ```
    * **API Base:** `http://localhost:3000/api`
-   * **Swagger UI Interactivo:** `http://localhost:3000/api/docs`
+   * **Swagger UI Interactivo (`UX v2.4.1`):** `http://localhost:3000/api/docs`
    * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` para monitoreo continuo sin consultas a PostgreSQL)*
 
 ### Monitoreo de Disponibilidad (`GET /api/health`)
@@ -207,7 +207,7 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 ## Autenticación, Rotación de Tokens y Administración de Cuentas
 
 * **Registro público (`POST /api/auth/register`):** Crea cuentas con rol `EMPLEADO` (`name`, `ecorreo`, `password` mínimo 8 caracteres y `phone` opcional) y rechaza cualquier intento de enviar `role`.
-* **Inicio de sesión y renovación silenciosa (`POST /api/auth/login` · `POST /api/auth/refresh` · `GET /api/auth/session-policy`):** Emite `access_token` de vida corta (`15m`) y `refresh_token` rotativo almacenado con hash SHA-256 en PostgreSQL, aplicando tiempos máximos de inactividad configurables por rol desde `.env` (`ADMIN`: 5 min, `AGENTE`: 15 min, `EMPLEADO`: 10 min).
+* **Inicio de sesión y renovación silenciosa (`POST /api/auth/login` · `POST /api/auth/refresh` · `GET /api/auth/session-policy`):** Emite `access_token` de vida corta (`15m`) y `refresh_token` rotativo almacenado con hash SHA-256 en PostgreSQL, aplicando tiempos máximos de inactividad configurables por rol desde `.env` (`ADMIN`: 5 min, `AGENTE`: 15 min, `EMPLEADO`: 10 min). Limpia automáticamente sesiones caducadas o revocadas ante respuestas `401`.
 * **Cierre de sesión inmediato (`POST /api/auth/logout` · `POST /api/auth/logout-all`):** Revoca los tokens activos y limpia `lastSeenAt = null` de forma atómica para que el usuario desaparezca al instante de `GET /api/users/online`.
 * **Autogestión de datos personales (`PATCH /api/users/me`):** Permite a cualquier usuario autenticado actualizar su `name`, `ecorreo`, `phone` o `password` incrementando `tokenVersion`. En Swagger UI el formulario se autocompleta automáticamente con los datos actuales de la sesión.
 * **Administración de cuentas y roles (`ADMIN`):**
@@ -269,16 +269,17 @@ flowchart TD
 
 ---
 
-## Canal de Notificaciones, Comunicados Masivos y Swagger UX (`v2.3.0`)
+## Canal de Notificaciones, Comunicados Masivos y Swagger UX (`v2.4.1`)
 
 * **Bandeja Persistente + Transporte SMTP Dinámico (`NotificationsService`):** Guarda cada evento en PostgreSQL y envía correos HTML sanitizados compatible con **Ethereal Email**, **Mailtrap**, **Resend** o **Gmail App Password** mediante `.env`. Incluye protección automática contra rebotes omitiendo envíos externos hacia dominios ficticios `*.local` cuando se usa SMTP real.
-* **Centro de Comunicados Masivos, Plazo Límite y Actas Automáticas (`POST/PATCH /api/notifications/broadcast`):**
-  * Permite a `ADMIN` y `AGENTE` difundir avisos generales (`ALL`, `AGENTE`, `EMPLEADO`) con plazo límite opcional (`expiresInMinutes`), creando un **ticket antecedente** único en `Comunicación Interna`.
+* **Centro de Comunicados Masivos Arrastrable, Plazo Límite y Actas Automáticas (`POST/PATCH /api/notifications/broadcast`):**
+  * Modal flotante libremente arrastrable desde su barra superior (siempre centrado al volver a invocarse) que permite a `ADMIN` y `AGENTE` difundir avisos generales (`ALL`, `AGENTE`, `EMPLEADO`) con plazo límite opcional (`expiresInMinutes`), creando un **ticket antecedente** único en `Comunicación Interna`.
   * Cada destinatario confirma lectura en 1 clic desde su bandeja flotante (**`✅ Enterado`**), dejando constancia nominativa y horaria (`America/Lima`) en los comentarios del ticket.
   * Soporta edición con fe de erratas y reinicio de confirmación (`isRead = false`), además de **cierre manual o automático cada minuto (`@Cron`)** con generación de **Acta Final Automática** y porcentaje de lectura.
 * **Analítica Emisor / Receptor (`GET /api/notifications/broadcast/metrics`):** Mide cuántos comunicados emitió cada `ADMIN`/`AGENTE` (manuales vs. automáticos) y el porcentaje de cumplimiento de lectura por receptor.
 * **Dashboard KPI Visual en Vivo (`📊 Resumen en Vivo`):** Despliega 4 tarjetas ejecutivas (Total de tickets, SLA promedio, CSAT y Tickets calificados) y barras de progreso por Estado, Prioridad y Categoría (respetando el color hexadecimal de BD) con auto-refresco cada 30 segundos.
-* **Control Granular de Cajas Swagger (`GET/PATCH /api/swagger-ux/sections`):** Permite configurar desde `.env` (`SWAGGER_SHOW_*`) o en vivo qué bloques de respuesta mostrar (`Curl`, `Request URL`, `Server response`, `Response body`, `Response headers` y tabla `Code | Description`).
+* **Modo Enfoque Automático con Auto-Filtrado (`v2.4.1`):** Al desplegar cualquier endpoint en Swagger UI, filtra automáticamente la ruta en el buscador superior, oculta el resto de rutas y categorías y muestra un banner superior (**`🎯 Modo Enfoque activo`**) con retorno rápido (`Esc`, `Limpiar` o **`↩️ Ver todos mis endpoints`**) al cerrarlo.
+* **Control Granular y Persistente de Cajas Swagger (`GET/PATCH /api/swagger-ux/sections`):** Permite configurar desde `.env` (`SWAGGER_SHOW_CURL`, `SWAGGER_SHOW_REQUEST_URL`, `SWAGGER_SHOW_SERVER_RESPONSE`, `SWAGGER_SHOW_RESPONSE_BODY`, `SWAGGER_SHOW_RESPONSE_HEADERS`, `SWAGGER_SHOW_REQUEST_DURATION` y `SWAGGER_SHOW_RESPONSES_SPEC`) o en vivo qué bloques mostrar, persistiendo la última selección en disco (`data/swagger-sections.json`) y por usuario logueado (`localStorage`).
 
 ---
 
@@ -344,4 +345,5 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.3.0 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.4.1 — Backend
+

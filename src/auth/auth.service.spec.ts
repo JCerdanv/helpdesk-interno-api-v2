@@ -195,7 +195,7 @@ describe('AuthService', () => {
     expect(result).toEqual({
       access_token: 'signed-jwt-token',
       refresh_token: expect.any(String),
-      idleTimeoutMinutes: 5,
+      idleTimeoutMinutes: Number(process.env['IDLE_TIMEOUT_ADMIN_MINUTES'] ?? 7),
       user: {
         id: 'admin-id',
         name: 'Roberto Admin',

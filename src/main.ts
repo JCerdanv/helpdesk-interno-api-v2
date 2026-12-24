@@ -85,7 +85,10 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
   console.log(`Servidor corriendo en: http://localhost:${port}/${apiPrefix}`);
-  console.log(`Documentación Swagger UI: http://localhost:${port}/${apiPrefix}/docs`);
+  // console.log(`Documentación Swagger UI: http://localhost:${port}/${apiPrefix}/docs`);
+  console.log(
+  `Documentación Swagger UI (UX v${SWAGGER_API_VERSION}): http://localhost:${port}/${apiPrefix}/docs`,
+);
 }
 
 await bootstrap();
