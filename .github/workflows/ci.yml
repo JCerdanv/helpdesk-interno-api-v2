@@ -1,0 +1,53 @@
+# .github/workflows/ci.yml
+# [v2.5] Pipeline de Integración Continua (CI) ajustado a pnpm v9 (lockfileVersion 9.0) y Node 24
+
+name: CI - Help Desk API v2.5
+
+# [v2.5] Se ejecuta en pushes y Pull Requests hacia main y la rama de trabajo feat/v2.5
+on:
+  push:
+    branches: [main, feat/v2.5]
+  pull_request:
+    branches: [main, feat/v2.5]
+
+jobs:
+  quality-and-build:
+    name: Lint, Build & Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      # [v2.5] Descarga el código fuente de la rama
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # [v2.5] Configura pnpm v9 para coincidir exactamente con lockfileVersion: '9.0' en pnpm-lock.yaml
+      - name: Setup pnpm 9
+        uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      # [v2.5] Configura Node.js 24 (alineado con @types/node ^24.19.5) y caché de store de pnpm
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      # [v2.5] Instala dependencias respetando pnpm-lock.yaml y pnpm-workspace.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # [v2.5] Ejecuta análisis estático con oxlint (--type-aware)
+      - name: Run Linter (oxlint)
+        run: pnpm run lint
+
+      # [v2.5] Compila el proyecto NestJS (nest build) para verificar tipos y salida ESM
+      - name: Build NestJS application
+        run: pnpm run build
+
+      # [v2.5] Ejecuta pruebas unitarias con Vitest en modo aislado sin conexión a BD externa
+      - name: Run Unit Tests (Vitest)
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-secret-key-at-least-thirty-two-bytes-long
+        run: pnpm test

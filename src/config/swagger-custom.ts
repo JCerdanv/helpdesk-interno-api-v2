@@ -1,7 +1,8 @@
 // src/config/swagger-custom.ts
 // review: Script personalizado para Swagger UI: bóveda multi-sesión JWT por rol, filtro dinámico de endpoints y mejoras visuales UX
 
-export const swaggerCustomJsStr = `
+// export const swaggerCustomJsStr = `
+export const swaggerCustomJsStr = /* js */ `
 (function () {
   const VAULT_KEY = 'helpdesk_swagger_vault_v1';
   const ACTIVE_USER_KEY = 'helpdesk_swagger_active_user_v1';
@@ -556,18 +557,32 @@ export const swaggerCustomJsStr = `
       if (typeof data?.enabled !== 'boolean') return;
 
       swaggerUxEnabled = data.enabled;
+
+      // [v2.5] Pinta al costado de "Credenciales Seed (45 tickets...)" el estado real del Seed (INTACT_SEED vs MODIFIED_DATA)
+      if (typeof data.totalTickets === 'number') {
+        renderLiveTicketDeltaBadge(
+          data.totalTickets,
+          data.seedBaseline ?? 45,
+          data.seedStatus ?? 'UNKNOWN',
+        );
+      }
+
       const execPill = document.getElementById('helpdesk-exec-pill');
       const opsPill = document.getElementById('helpdesk-ops-pill');
       const idleBadge = document.getElementById('helpdesk-idle-badge');
 
       switch (swaggerUxEnabled) {
-        case false:
+        case false: {
           if (execPill) execPill.style.display = 'none';
           if (opsPill) opsPill.style.display = 'none';
           if (idleBadge) idleBadge.style.display = 'none';
 
           const focusBanner = document.getElementById('helpdesk-focus-banner');
           if (focusBanner) focusBanner.style.display = 'none';
+
+          // [v2.5] Oculta también la insignia de control del Seed si el ADMIN apaga las mejoras UX
+          const seedBadge = document.getElementById('helpdesk-seed-delta-badge');
+          if (seedBadge) seedBadge.style.display = 'none';
 
           // v2.2 · Reversión completa al modo nativo: elimina selectores de agentes y vistas previas CSV
           document
@@ -580,7 +595,12 @@ export const swaggerCustomJsStr = `
           injectSwaggerUxStyles();
           filterSwaggerByRole('ADMIN');
           break;
+        }
         default: {
+          // [v2.5] Vuelve a mostrar la insignia del Seed si estaba oculta
+          const seedBadge = document.getElementById('helpdesk-seed-delta-badge');
+          if (seedBadge) seedBadge.style.display = 'inline-block';
+
           const active = getActiveSession();
           injectSwaggerUxStyles();
           renderCsvPreviewInSwagger();
@@ -593,6 +613,71 @@ export const swaggerCustomJsStr = `
     } catch {}
   }
 
+  // function renderLiveTicketDeltaBadge(totalTickets, seedBaseline, seedStatus) { ... }
+  
+
+  // [v2.5] Renderiza junto a "Credenciales Seed (45 tickets...)" una insignia de control para presentaciones/manuales
+  function renderLiveTicketDeltaBadge(totalTickets, seedBaseline, seedStatus) {
+    const descContainer = document.querySelector('.swagger-ui .info .description');
+    if (!descContainer) return;
+
+    // [v2.5] Ubica el nodo <strong> que contiene "Credenciales Seed" sin alterar su texto base
+    const strongNodes = Array.from(descContainer.querySelectorAll('strong'));
+    const seedStrong = strongNodes.find((el) =>
+      (el.textContent || '').includes('Credenciales Seed'),
+    );
+    if (!seedStrong || !seedStrong.parentElement) return;
+
+    let badge = document.getElementById('helpdesk-seed-delta-badge');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'helpdesk-seed-delta-badge';
+      badge.style.cssText = [
+        'display:inline-block',
+        'margin-left:10px',
+        'padding:2px 10px',
+        'border-radius:999px',
+        'font-size:11px',
+        'font-weight:700',
+        'vertical-align:middle',
+      ].join(';');
+      seedStrong.parentElement.appendChild(badge);
+    }
+
+    const diff = totalTickets - seedBaseline;
+
+    switch (seedStatus) {
+      case 'INTACT_SEED':
+        // [v2.5] Estado 1: BD conserva exactamente los 45 tickets originales sin ediciones posteriores
+        badge.style.background = '#065f46';
+        badge.style.color = '#d1fae5';
+        badge.style.border = '1px solid #10b981';
+        badge.textContent = '✓ Seed base intacto (' + totalTickets + ' tickets)';
+        break;
+
+      case 'MODIFIED_DATA': {
+        // [v2.5] Estado 2: Hubo altas/bajas de tickets o ediciones sobre los registros base del Seed
+        const detail =
+          diff !== 0
+            ? (diff > 0 ? '+' + diff : String(diff)) + ' respecto al Seed'
+            : 'registros base editados';
+        badge.style.background = '#78350f';
+        badge.style.color = '#fde68a';
+        badge.style.border = '1px solid #f59e0b';
+        badge.textContent =
+          '⚠️ BD con cambios: ' + totalTickets + ' tickets (' + detail + ')';
+        break;
+      }
+
+      default:
+        // [v2.5] Estado de respaldo si no se pudo determinar la consulta en BD
+        badge.style.background = '#1e293b';
+        badge.style.color = '#94a3b8';
+        badge.style.border = '1px solid #475569';
+        badge.textContent = 'BD actual: ' + totalTickets + ' tickets';
+        break;
+    }
+  }
 
 
   // v2.3 · Aplica reglas CSS dinámicas según la configuración granular de .env y PATCH /api/swagger-ux/sections
@@ -2825,6 +2910,44 @@ export const swaggerCustomJsStr = `
       metricsSection.appendChild(metricsWrap);
       box.appendChild(metricsSection);
 
+
+      
+
+      // [v2.5] Sub-bloque 4 (Solo ADMIN): Evaluación Direccional (ADMIN->AGENTE, ADMIN->EMPLEADO, AGENTE->EMPLEADO) + PDF
+      if (active.role === 'ADMIN') {
+        const auditSection = document.createElement('div');
+        auditSection.style.cssText =
+          'background:#1e293b;border:1px solid #475569;border-left:4px solid #f59e0b;border-radius:8px;padding:12px;margin-top:12px;';
+
+        const sec4Head = document.createElement('div');
+        sec4Head.style.cssText =
+          'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;';
+
+        const sec4Title = document.createElement('div');
+        sec4Title.style.cssText = 'font-size:12px;font-weight:700;color:#fbbf24;';
+        sec4Title.textContent =
+          '4. [ADMIN] Efectividad por Grupos (ADMIN / AGENTE / EMPLEADO) y Correctivos';
+
+        const pdfBtn = document.createElement('button');
+        pdfBtn.type = 'button';
+        pdfBtn.textContent = '📄 Descargar Informe PDF';
+        pdfBtn.style.cssText =
+          'background:#dc2626;color:#fff;border:none;border-radius:5px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;';
+
+        sec4Head.appendChild(sec4Title);
+        sec4Head.appendChild(pdfBtn);
+        auditSection.appendChild(sec4Head);
+
+        const auditBody = document.createElement('div');
+        auditBody.style.cssText = 'font-size:11px;color:#e2e8f0;line-height:1.5;';
+        auditBody.textContent = 'Evaluando efectividad entre grupos...';
+        auditSection.appendChild(auditBody);
+        box.appendChild(auditSection);
+
+        void loadAdminInternalAudit(active, auditBody, pdfBtn);
+      }
+
+
       overlay.appendChild(box);
       overlay.style.display = 'flex';
 
@@ -2916,6 +3039,180 @@ export const swaggerCustomJsStr = `
       
 
 
+
+
+
+
+
+// src/config/swagger-custom.ts
+
+    // [v2.5] Renderiza en pantalla la matriz ADMIN->AGENTE, ADMIN->EMPLEADO, AGENTE->EMPLEADO + correctivos y habilita exportación PDF
+    async function loadAdminInternalAudit(active, container, pdfBtn) {
+      try {
+        const res = await window.fetch('/api/notifications/internal-audit');
+        if (!res.ok) {
+          container.textContent = 'No se pudo cargar la evaluación de comunicación interna.';
+          return;
+        }
+        const audit = await res.json();
+        const f = audit.flows;
+
+        container.innerHTML = '';
+
+        // [v2.5] 1. Resumen por flujo direccional
+        const flowsList = [
+          f.ADMIN_TO_AGENTE,
+          f.ADMIN_TO_EMPLEADO,
+          f.AGENTE_TO_EMPLEADO,
+          f.OTROS_SISTEMA,
+        ];
+
+        flowsList.forEach((item) => {
+          const row = document.createElement('div');
+          row.style.cssText =
+            'display:flex;justify-content:space-between;background:#0f172a;padding:5px 8px;border-radius:5px;margin-bottom:4px;border:1px solid #334155;';
+          const lbl = document.createElement('span');
+          lbl.textContent = item.label;
+          const val = document.createElement('span');
+          val.style.cssText =
+            'font-weight:700;color:' +
+            (item.readRate >= 80 ? '#34d399' : item.readRate >= 65 ? '#fbbf24' : '#f87171') +
+            ';white-space:nowrap;margin-left:8px;';
+          val.textContent = item.read + '/' + item.total + ' (' + item.readRate + '%)';
+          row.appendChild(lbl);
+          row.appendChild(val);
+          container.appendChild(row);
+        });
+
+        // [v2.5] 2. Usuarios con mayor rezago de lectura (si existen)
+        if (Array.isArray(audit.topLaggingUsers) && audit.topLaggingUsers.length > 0) {
+          const lagBox = document.createElement('div');
+          lagBox.style.cssText = 'margin-top:6px;color:#fca5a5;';
+          lagBox.textContent =
+            '⚠️ Mayor rezago de confirmación: ' +
+            audit.topLaggingUsers
+              .map((u) => u.name + ' (' + u.role + ': ' + u.unreadCount + ' sin leer)')
+              .join(' · ');
+          container.appendChild(lagBox);
+        }
+
+        // [v2.5] 3. Correctivos y recomendaciones accionables para ADMIN
+        const corrHeader = document.createElement('div');
+        corrHeader.style.cssText = 'font-weight:700;color:#38bdf8;margin-top:8px;margin-bottom:4px;';
+        corrHeader.textContent = 'Correctivos y Acciones de Mejora Sugeridas:';
+        container.appendChild(corrHeader);
+
+        (audit.correctives || []).forEach((c) => {
+          const cItem = document.createElement('div');
+          cItem.style.cssText =
+            'background:#0f172a;border-left:3px solid ' +
+            (c.severity === 'ALTA' ? '#ef4444' : c.severity === 'MEDIA' ? '#f59e0b' : '#10b981') +
+            ';padding:5px 8px;border-radius:4px;margin-bottom:4px;';
+          cItem.textContent =
+            '[' + c.channel + ' · ' + c.severity + '] ' + c.finding + ' ➔ ' + c.action;
+          container.appendChild(cItem);
+        });
+
+        // [v2.5] 4. Botón PDF: abre vista ejecutiva formal lista para imprimir / guardar como PDF
+        pdfBtn.addEventListener('click', () => {
+          const win = window.open('', '_blank', 'width=860,height=740');
+          if (!win) return;
+          const esc = (s) =>
+            String(s ?? '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+          const dateStr = new Date(audit.generatedAt).toLocaleString('es-PE');
+
+          const flowRows = flowsList
+            .map(
+              (fl) =>
+                '<tr><td>' +
+                esc(fl.label) +
+                '</td><td>' +
+                fl.total +
+                '</td><td>' +
+                fl.read +
+                '</td><td>' +
+                fl.unread +
+                '</td><td><strong>' +
+                fl.readRate +
+                '%</strong></td></tr>',
+            )
+            .join('');
+
+          const lagRows =
+            audit.topLaggingUsers && audit.topLaggingUsers.length > 0
+              ? audit.topLaggingUsers
+                  .map(
+                    (u) =>
+                      '<li>' +
+                      esc(u.name) +
+                      ' (' +
+                      esc(u.role) +
+                      '): <strong>' +
+                      u.unreadCount +
+                      '</strong> notificación(es) pendiente(s)</li>',
+                  )
+                  .join('')
+              : '<li>Sin usuarios con acumulación crítica de alertas pendientes.</li>';
+
+          const corrRows = (audit.correctives || [])
+            .map(
+              (c) =>
+                '<li><strong>[' +
+                esc(c.channel) +
+                ' · Prioridad ' +
+                esc(c.severity) +
+                ']</strong> ' +
+                esc(c.finding) +
+                '<br><em>Correctivo recomendado:</em> ' +
+                esc(c.action) +
+                '</li>',
+            )
+            .join('');
+
+          win.document.write(
+            '<!doctype html><html><head><meta charset="utf-8"><title>Evaluación Comunicación Interna - Help Desk v2.5</title>' +
+              '<style>body{font-family:system-ui,sans-serif;padding:32px;color:#0f172a;line-height:1.5;}' +
+              'h1{font-size:19px;border-bottom:2px solid #0284c7;padding-bottom:8px;margin-bottom:6px;}' +
+              'h2{font-size:14px;color:#0369a1;margin-top:20px;margin-bottom:8px;}' +
+              '.meta{font-size:12px;color:#475569;margin-bottom:18px;}' +
+              'table{width:100%;border-collapse:collapse;font-size:12px;}' +
+              'th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}th{background:#f1f5f9;}' +
+              '.box{background:#f8fafc;border-left:4px solid #f59e0b;padding:10px 14px;margin-top:10px;font-size:12px;}</style></head><body>' +
+              '<h1>Informe Ejecutivo · Evaluación de Comunicación y Respuesta por Grupos</h1>' +
+              '<div class="meta">Help Desk Interno API v2.5 · Generado por: ' +
+              esc(active.email) +
+              ' · Fecha: ' +
+              esc(dateStr) +
+              ' · Efectividad global: <strong>' +
+              audit.summary.globalReadRate +
+              '%</strong> (' +
+              audit.summary.totalRead +
+              '/' +
+              audit.summary.totalNotifications +
+              ')</div>' +
+              '<h2>1. Matriz de Efectividad por Canal Direccional</h2>' +
+              '<table><tr><th>Flujo de Comunicación</th><th>Enviadas</th><th>Leídas</th><th>Pendientes</th><th>Efectividad</th></tr>' +
+              flowRows +
+              '</table>' +
+              '<h2>2. Detalle de Usuarios con Mayor Rezago de Confirmación</h2>' +
+              '<ul>' +
+              lagRows +
+              '</ul>' +
+              '<h2>3. Plan de Correctivos y Mejoras Sugeridas (Nivel Administración)</h2>' +
+              '<div class="box"><ul>' +
+              corrRows +
+              '</ul></div>' +
+              '<script>window.onload=function(){window.print();};</script></body></html>',
+          );
+          win.document.close();
+        });
+      } catch {
+        container.textContent = 'Error de conexión al evaluar comunicación interna.';
+      }
+    }
 
 
 
