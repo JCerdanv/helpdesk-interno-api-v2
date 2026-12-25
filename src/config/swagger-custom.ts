@@ -3044,7 +3044,7 @@ export const swaggerCustomJsStr = /* js */ `
 
 
 
-// src/config/swagger-custom.ts
+
 
     // [v2.5] Renderiza en pantalla la matriz ADMIN->AGENTE, ADMIN->EMPLEADO, AGENTE->EMPLEADO + correctivos y habilita exportación PDF
     async function loadAdminInternalAudit(active, container, pdfBtn) {
@@ -3055,17 +3055,17 @@ export const swaggerCustomJsStr = /* js */ `
           return;
         }
         const audit = await res.json();
-        const f = audit.flows;
+        const f = audit.flows || {};
 
         container.innerHTML = '';
 
-        // [v2.5] 1. Resumen por flujo direccional
+        // [v2.5] 1. Resumen por flujo direccional (con filtro defensivo)
         const flowsList = [
           f.ADMIN_TO_AGENTE,
           f.ADMIN_TO_EMPLEADO,
           f.AGENTE_TO_EMPLEADO,
           f.OTROS_SISTEMA,
-        ];
+        ].filter(Boolean);
 
         flowsList.forEach((item) => {
           const row = document.createElement('div');
@@ -3084,7 +3084,7 @@ export const swaggerCustomJsStr = /* js */ `
           container.appendChild(row);
         });
 
-        // [v2.5] 2. Usuarios con mayor rezago de lectura (si existen)
+        // [v2.5] 2. Usuarios con mayor rezago de lectura
         if (Array.isArray(audit.topLaggingUsers) && audit.topLaggingUsers.length > 0) {
           const lagBox = document.createElement('div');
           lagBox.style.cssText = 'margin-top:6px;color:#fca5a5;';
@@ -3113,16 +3113,19 @@ export const swaggerCustomJsStr = /* js */ `
           container.appendChild(cItem);
         });
 
-        // [v2.5] 4. Botón PDF: abre vista ejecutiva formal lista para imprimir / guardar como PDF
-        pdfBtn.addEventListener('click', () => {
+        // [v2.5] 4. Botón PDF con control de pop-up y fidelidad de color al imprimir
+        pdfBtn.onclick = () => {
           const win = window.open('', '_blank', 'width=860,height=740');
-          if (!win) return;
+          if (!win) {
+            window.alert('Habilita las ventanas emergentes (pop-ups) en tu navegador para generar el informe PDF.');
+            return;
+          }
           const esc = (s) =>
             String(s ?? '')
               .replace(/&/g, '&amp;')
               .replace(/</g, '&lt;')
               .replace(/>/g, '&gt;');
-          const dateStr = new Date(audit.generatedAt).toLocaleString('es-PE');
+          const dateStr = new Date(audit.generatedAt || Date.now()).toLocaleString('es-PE');
 
           const flowRows = flowsList
             .map(
@@ -3174,7 +3177,8 @@ export const swaggerCustomJsStr = /* js */ `
 
           win.document.write(
             '<!doctype html><html><head><meta charset="utf-8"><title>Evaluación Comunicación Interna - Help Desk v2.5</title>' +
-              '<style>body{font-family:system-ui,sans-serif;padding:32px;color:#0f172a;line-height:1.5;}' +
+              '<style>@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}' +
+              'body{font-family:system-ui,sans-serif;padding:32px;color:#0f172a;line-height:1.5;}' +
               'h1{font-size:19px;border-bottom:2px solid #0284c7;padding-bottom:8px;margin-bottom:6px;}' +
               'h2{font-size:14px;color:#0369a1;margin-top:20px;margin-bottom:8px;}' +
               '.meta{font-size:12px;color:#475569;margin-bottom:18px;}' +
@@ -3187,11 +3191,11 @@ export const swaggerCustomJsStr = /* js */ `
               ' · Fecha: ' +
               esc(dateStr) +
               ' · Efectividad global: <strong>' +
-              audit.summary.globalReadRate +
+              (audit.summary?.globalReadRate ?? 0) +
               '%</strong> (' +
-              audit.summary.totalRead +
+              (audit.summary?.totalRead ?? 0) +
               '/' +
-              audit.summary.totalNotifications +
+              (audit.summary?.totalNotifications ?? 0) +
               ')</div>' +
               '<h2>1. Matriz de Efectividad por Canal Direccional</h2>' +
               '<table><tr><th>Flujo de Comunicación</th><th>Enviadas</th><th>Leídas</th><th>Pendientes</th><th>Efectividad</th></tr>' +
@@ -3205,14 +3209,15 @@ export const swaggerCustomJsStr = /* js */ `
               '<div class="box"><ul>' +
               corrRows +
               '</ul></div>' +
-              '<script>window.onload=function(){window.print();};</script></body></html>',
+              '<script>window.onload=function(){window.print();};</scr' + 'ipt></body></html>',
           );
           win.document.close();
-        });
+        };
       } catch {
         container.textContent = 'Error de conexión al evaluar comunicación interna.';
       }
     }
+
 
 
 

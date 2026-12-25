@@ -1049,7 +1049,8 @@ export class NotificationsService {
       const receiver = userMap.get(n.userId);
       const receiverRole = receiver?.role ?? 'EMPLEADO';
 
-      // [v2.5] Identifica el rol emisor desde el ticket vinculado o el prefijo del título
+      
+      // [v2.5] Identifica el rol emisor de forma estricta (sin falsos positivos por texto libre)
       let senderRole: string | null = null;
       if (n.ticketId && ticketMap.has(n.ticketId)) {
         const linkedTicket = ticketMap.get(n.ticketId)!;
@@ -1058,9 +1059,19 @@ export class NotificationsService {
         }
       }
       if (!senderRole) {
-        if (n.title.includes('[ADMIN')) senderRole = 'ADMIN';
-        else if (n.title.includes('[AGENTE')) senderRole = 'AGENTE';
+        if (
+          n.title.startsWith('[ADMIN ·') ||
+          n.title.startsWith('📢 [ACTUALIZADO · ADMIN')
+        ) {
+          senderRole = 'ADMIN';
+        } else if (
+          n.title.startsWith('[AGENTE ·') ||
+          n.title.startsWith('📢 [ACTUALIZADO · AGENTE')
+        ) {
+          senderRole = 'AGENTE';
+        }
       }
+
 
       let flowKey: FlowKey = 'OTROS_SISTEMA';
       if (senderRole === 'ADMIN' && receiverRole === 'AGENTE') {
