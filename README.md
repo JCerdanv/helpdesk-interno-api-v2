@@ -1,4 +1,4 @@
-# Help Desk Interno API v2.4.1 — Backend
+# Help Desk Interno API v2.5.0 — Backend
 
 API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, comunicados masivos con acuse de recibo y cierre automático (`@Cron`), trazabilidad de auditoría atómica, métricas de rendimiento separadas, monitoreo de personal en línea y notificaciones operativas en tiempo real.
 
@@ -8,9 +8,9 @@ API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreS
 
 * **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript (ESM nativo)
 * **Base de Datos & ORM:** PostgreSQL 15+ (compatible con Supabase Pooler) · Prisma ORM 8 (`@prisma/orm-postgres`)
-* **Seguridad, Tareas Programadas & Validación:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · `@nestjs/schedule` (`@Cron`) · `bcryptjs` · `class-validator`
-* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, buscador instantáneo (`Ctrl + K`), **Modo Enfoque automático con auto-filtrado al abrir endpoints**, **Dashboard KPI en vivo (`📊 Resumen en Vivo`)**, **Centro de Comunicados Masivos arrastrable (`📢 Comunicado`)**, control granular persistente de secciones (`GET/PATCH /api/swagger-ux/sections`) y pastillas flotantes arrastrables
-* **Calidad Global:** `ValidationPipe`, `AllExceptionsFilter` (respuestas de error uniformes), `SanitizeResponseInterceptor` (exclusión automática de `password` y `tokenVersion`) y `LastSeenInterceptor` (rastreo de actividad en línea)
+* **Seguridad, CI/CD & Tareas Programadas:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · **Blindaje HTTP contra Host Header / Cache Key Poisoning (`trust proxy = 1`, `Cache-Control: no-store`, validación estricta de `Host` y CORS)** · **CI automatizado con GitHub Actions (`.github/workflows/ci.yml`)** · `@nestjs/schedule` (`@Cron`) · `bcryptjs` · `class-validator`
+* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, **sensor en vivo de integridad del Seed (`INTACT_SEED` vs. `MODIFIED_DATA`)**, buscador instantáneo (`Ctrl + K`), **Modo Enfoque automático con auto-filtrado al abrir endpoints**, **Dashboard KPI en vivo (`📊 Resumen en Vivo`)**, **Centro de Comunicados Masivos arrastrable (`📢 Comunicado`) con Auditoría Direccional entre roles y descarga en PDF (`ADMIN`)**, control granular persistente de secciones (`GET/PATCH /api/swagger-ux/sections`) y pastillas flotantes arrastrables
+
 
 ---
 
@@ -164,7 +164,7 @@ erDiagram
    pnpm run start:dev
    ```
    * **API Base:** `http://localhost:3000/api`
-   * **Swagger UI Interactivo (`UX v2.4.1`):** `http://localhost:3000/api/docs`
+   * **Swagger UI Interactivo (`UX v2.5.0`):** `http://localhost:3000/api/docs`
    * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` para monitoreo continuo sin consultas a PostgreSQL)*
 
 ### Monitoreo de Disponibilidad (`GET /api/health`)
@@ -232,7 +232,7 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 | **Asignar Agente** (`PATCH /tasks/:id/assign`) | No | Solo autoasignarse tickets sin asignar | Asignar o reasignar a cualquier `AGENTE` activo |
 | **Cambiar Estado** (`PATCH /tasks/:id/status`) | Confirmar `CERRADO` o reabrir desde `RESUELTO` | Solo tickets asignados a él (`EN_PROCESO` -> `RESUELTO`) | Todas las transiciones válidas |
 | **Comentarios y Respuestas Rápidas** (`POST/GET /tasks/:id/comments`, `GET /tasks/:id/quick-replies`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) + plantillas rápidas (`INTERNAL_COORDINATION`) | Todos + notas internas (`isInternal`) + plantillas rápidas (`INTERNAL_COORDINATION`) |
-| **Notificaciones y Comunicados Masivos** (`GET /notifications`, `POST /send`, `POST/PATCH /broadcast`) | Consultar notificaciones y confirmar lectura con **`✅ Enterado`** | Enviar avisos directos/masivos, editar/reiniciar, cerrar con acta y ver métricas Emisor/Receptor | Enviar avisos directos/masivos, editar/reiniciar, cerrar con acta, ver métricas y configurar cajas Swagger |
+| **Notificaciones, Comunicados y Auditoría (`v2.5.0`)** (`GET /notifications`, `POST /send`, `POST/PATCH /broadcast`, `GET /notifications/internal-audit`) | Consultar notificaciones y confirmar lectura con **`✅ Enterado`** | Enviar avisos directos/masivos, editar/reiniciar, cerrar con acta y ver métricas Emisor/Receptor | Todo lo anterior + **Auditoría direccional por grupos (`ADMIN ➔ AGENTE`, `ADMIN ➔ EMPLEADO`, `AGENTE ➔ EMPLEADO`) con correctivos en pantalla y descarga PDF** + configuración de cajas Swagger |
 | **Calificación CSAT** (`PATCH /tasks/:id/rate`) | Solo en tickets propios (`RESUELTO`/`CERRADO`) | No | No |
 | **Métricas y Exportación CSV** (`GET /tasks/metrics`, `GET /tasks/reports/productivity.csv`) | No | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV |
 
@@ -269,7 +269,12 @@ flowchart TD
 
 ---
 
-## Canal de Notificaciones, Comunicados Masivos y Swagger UX (`v2.4.1`)
+## Canal de Notificaciones, Seguridad HTTP y Swagger UX (`v2.5.0`)
+
+* **Hardening HTTP y Control de Caché (`v2.5.0` · `src/main.ts`):** Configuración de `trust proxy = 1` para entornos *cloud* (Render), deshabilitación de `X-Powered-By`, validación estricta del encabezado `Host` contra lista blanca en producción (`RENDER_EXTERNAL_HOSTNAME`), CORS restringido sin fallback abierto `*` y cabeceras `Cache-Control: no-store, no-cache, must-revalidate, private` para prevenir *Cache Key Injection* y *Host Header Poisoning*.
+* **Integración Continua con GitHub Actions (`v2.5.0` · `.github/workflows/ci.yml`):** Pipeline automatizado en `push` y `pull_request` hacia `main` que ejecuta `pnpm install --frozen-lockfile`, `pnpm run lint`, `pnpm run build` y `pnpm test` sobre Node.js 24 y `pnpm`.
+* **Sensor de Integridad del Seed en Vivo (`v2.5.0` · `GET /api/swagger-ux`):** Renderiza junto a `Credenciales Seed (45 tickets...)` una insignia dinámica (`✓ Seed base intacto` vs. `⚠️ BD con cambios`) detectando altas, bajas o ediciones posteriores al `seed.ts` para proteger demostraciones y manuales en vivo.
+* **Auditoría Direccional de Comunicación y Exportación PDF (`v2.5.0` · `GET /api/notifications/internal-audit`):** Panel exclusivo para `ADMIN` dentro del Centro de Comunicados que evalúa la efectividad de lectura por canal (`ADMIN ➔ AGENTE`, `ADMIN ➔ EMPLEADO`, `AGENTE ➔ EMPLEADO`), identifica usuarios con rezago de confirmación, propone acciones correctivas automáticas y genera un **informe ejecutivo descargable en PDF**.
 
 * **Bandeja Persistente + Transporte SMTP Dinámico (`NotificationsService`):** Guarda cada evento en PostgreSQL y envía correos HTML sanitizados compatible con **Ethereal Email**, **Mailtrap**, **Resend** o **Gmail App Password** mediante `.env`. Incluye protección automática contra rebotes omitiendo envíos externos hacia dominios ficticios `*.local` cuando se usa SMTP real.
 * **Centro de Comunicados Masivos Arrastrable, Plazo Límite y Actas Automáticas (`POST/PATCH /api/notifications/broadcast`):**
@@ -345,5 +350,5 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.4.1 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.5.0 — Backend
 
