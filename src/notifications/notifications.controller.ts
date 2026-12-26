@@ -76,6 +76,8 @@ export class NotificationsController {
     return this.notificationsService.sendBroadcastNotification(dto, user);
   }
 
+// src/notifications/notifications.controller.ts
+
   // [BLOQUE 2B] Analítica de comunicados a nivel de Emisor y Receptor
   @Get('broadcast/metrics')
   @Roles('ADMIN', 'AGENTE')
@@ -87,6 +89,19 @@ export class NotificationsController {
   getBroadcastMetrics() {
     return this.notificationsService.getBroadcastMetrics();
   }
+
+  // [v2.5] [BLOQUE 2C] Auditoría de uso interno de notificaciones (solo ADMIN) para evaluación en pantalla y PDF
+  @Get('internal-audit')
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary: '[ADMIN] Auditoría de uso interno de notificaciones y recomendaciones',
+    description:
+      'Evalúa tasas de lectura en comunicados vs. alertas operativas, pendientes por rol y sugerencias de mejora interna.',
+  })
+  getInternalAudit() {
+    return this.notificationsService.getInternalNotificationsAudit();
+  }
+
 
   // [BLOQUE 3] Edición de comunicado abierto + fe de erratas + reinicio de confirmación (isRead=false)
   @Patch('broadcast/:ticketId')

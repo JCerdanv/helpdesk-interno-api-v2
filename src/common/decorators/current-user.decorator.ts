@@ -1,7 +1,7 @@
 // src/common/decorators/current-user.decorator.ts
 
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-import type { AppRole } from './roles.decorator.js';
+// import type { AppRole } from './roles.decorator.js';
 
 export interface AuthenticatedUser {
   id: string;

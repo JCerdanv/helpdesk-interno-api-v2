@@ -969,4 +969,216 @@ export class NotificationsService {
       message: 'Todas tus notificaciones fueron marcadas como leídas.',
     };
   }
+
+
+
+
+
+
+
+  // [v2.5] [BLOQUE 10] Auditoría direccional de comunicación (ADMIN->AGENTE, ADMIN->EMPLEADO, AGENTE->EMPLEADO) y correctivos
+  async getInternalNotificationsAudit() {
+    const [allNotifications, allTickets, users] = await Promise.all([
+      this.prisma.orm.public.Notification.select(
+        'id',
+        'userId',
+        'ticketId',
+        'type',
+        'title',
+        'isRead',
+        'createdAt',
+      ).all(),
+      this.prisma.orm.public.Ticket.select(
+        'id',
+        'code',
+        'title',
+        'status',
+        'creatorId',
+      )
+        .where((f) => f.deletedAt.isNull())
+        .all(),
+      this.prisma.orm.public.User.select('id', 'name', 'role', 'isActive')
+        .where((f) => f.deletedAt.isNull())
+        .all(),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const ticketMap = new Map(allTickets.map((t) => [t.id, t]));
+
+    type FlowKey = 'ADMIN_TO_AGENTE' | 'ADMIN_TO_EMPLEADO' | 'AGENTE_TO_EMPLEADO' | 'OTROS_SISTEMA';
+    const flows: Record<
+      FlowKey,
+      { label: string; total: number; read: number; unread: number; readRate: number }
+    > = {
+      ADMIN_TO_AGENTE: {
+        label: 'ADMIN ➔ AGENTE (Directivas y coordinación técnica)',
+        total: 0,
+        read: 0,
+        unread: 0,
+        readRate: 100,
+      },
+      ADMIN_TO_EMPLEADO: {
+        label: 'ADMIN ➔ EMPLEADO (Comunicados institucionales y avisos)',
+        total: 0,
+        read: 0,
+        unread: 0,
+        readRate: 100,
+      },
+      AGENTE_TO_EMPLEADO: {
+        label: 'AGENTE ➔ EMPLEADO (Seguimiento y recordatorios de tickets)',
+        total: 0,
+        read: 0,
+        unread: 0,
+        readRate: 100,
+      },
+      OTROS_SISTEMA: {
+        label: 'SISTEMA / AUTOMÁTICAS (Eventos de ciclo de vida)',
+        total: 0,
+        read: 0,
+        unread: 0,
+        readRate: 100,
+      },
+    };
+
+    const unreadByUser = new Map<
+      string,
+      { userId: string; name: string; role: string; unreadCount: number }
+    >();
+
+    for (const n of allNotifications) {
+      const receiver = userMap.get(n.userId);
+      const receiverRole = receiver?.role ?? 'EMPLEADO';
+
+      
+      // [v2.5] Identifica el rol emisor de forma estricta (sin falsos positivos por texto libre)
+      let senderRole: string | null = null;
+      if (n.ticketId && ticketMap.has(n.ticketId)) {
+        const linkedTicket = ticketMap.get(n.ticketId)!;
+        if (linkedTicket.title.startsWith('[COMUNICADO')) {
+          senderRole = userMap.get(linkedTicket.creatorId)?.role ?? 'ADMIN';
+        }
+      }
+      if (!senderRole) {
+        if (
+          n.title.startsWith('[ADMIN ·') ||
+          n.title.startsWith('📢 [ACTUALIZADO · ADMIN')
+        ) {
+          senderRole = 'ADMIN';
+        } else if (
+          n.title.startsWith('[AGENTE ·') ||
+          n.title.startsWith('📢 [ACTUALIZADO · AGENTE')
+        ) {
+          senderRole = 'AGENTE';
+        }
+      }
+
+
+      let flowKey: FlowKey = 'OTROS_SISTEMA';
+      if (senderRole === 'ADMIN' && receiverRole === 'AGENTE') {
+        flowKey = 'ADMIN_TO_AGENTE';
+      } else if (senderRole === 'ADMIN' && receiverRole === 'EMPLEADO') {
+        flowKey = 'ADMIN_TO_EMPLEADO';
+      } else if (senderRole === 'AGENTE' && receiverRole === 'EMPLEADO') {
+        flowKey = 'AGENTE_TO_EMPLEADO';
+      }
+
+      flows[flowKey].total++;
+      if (n.isRead) {
+        flows[flowKey].read++;
+      } else {
+        flows[flowKey].unread++;
+        const currentLag = unreadByUser.get(n.userId) ?? {
+          userId: n.userId,
+          name: receiver?.name ?? 'Usuario',
+          role: receiverRole,
+          unreadCount: 0,
+        };
+        currentLag.unreadCount++;
+        unreadByUser.set(n.userId, currentLag);
+      }
+    }
+
+    // [v2.5] Calcula porcentaje de efectividad por cada canal direccional
+    (Object.keys(flows) as FlowKey[]).forEach((k) => {
+      const f = flows[k];
+      f.readRate = f.total > 0 ? Math.round((f.read / f.total) * 100) : 100;
+    });
+
+    const totalNotifications = allNotifications.length;
+    const totalRead = allNotifications.filter((n) => n.isRead).length;
+    const totalUnread = totalNotifications - totalRead;
+    const globalReadRate =
+      totalNotifications > 0
+        ? Math.round((totalRead / totalNotifications) * 100)
+        : 100;
+
+    // [v2.5] Top 5 usuarios con mayor acumulación de notificaciones sin leer
+    const topLaggingUsers = Array.from(unreadByUser.values())
+      .sort((a, b) => b.unreadCount - a.unreadCount)
+      .slice(0, 5);
+
+    // [v2.5] Motor de diagnóstico y correctivos sugeridos por flujo
+    const correctives: Array<{
+      channel: string;
+      severity: 'ALTA' | 'MEDIA' | 'OPTIMA';
+      finding: string;
+      action: string;
+    }> = [];
+
+    if (flows.ADMIN_TO_AGENTE.total > 0 && flows.ADMIN_TO_AGENTE.readRate < 85) {
+      correctives.push({
+        channel: 'ADMIN ➔ AGENTE',
+        severity: 'ALTA',
+        finding: `Efectividad de lectura en ${flows.ADMIN_TO_AGENTE.readRate}% (${flows.ADMIN_TO_AGENTE.unread} pendientes).`,
+        action:
+          'Exigir confirmación "Enterado" al inicio de turno y fijar plazo límite (expiresInMinutes) en directivas operativas.',
+      });
+    }
+
+    if (flows.ADMIN_TO_EMPLEADO.total > 0 && flows.ADMIN_TO_EMPLEADO.readRate < 75) {
+      correctives.push({
+        channel: 'ADMIN ➔ EMPLEADO',
+        severity: 'MEDIA',
+        finding: `Lectura institucional en ${flows.ADMIN_TO_EMPLEADO.readRate}% (${flows.ADMIN_TO_EMPLEADO.unread} sin confirmar).`,
+        action:
+          'Redactar asuntos más concretos, segmentar por rol cuando aplique y cerrar comunicados con acta de seguimiento.',
+      });
+    }
+
+    if (flows.AGENTE_TO_EMPLEADO.total > 0 && flows.AGENTE_TO_EMPLEADO.readRate < 70) {
+      correctives.push({
+        channel: 'AGENTE ➔ EMPLEADO',
+        severity: 'MEDIA',
+        finding: `Respuesta/lectura en seguimiento de tickets en ${flows.AGENTE_TO_EMPLEADO.readRate}%.`,
+        action:
+          'Reforzar recordatorios directos vinculados al ticketId y validar entrega SMTP cuando el colaborador no responda en Swagger.',
+      });
+    }
+
+    if (correctives.length === 0) {
+      correctives.push({
+        channel: 'TODOS LOS CANALES',
+        severity: 'OPTIMA',
+        finding: `Tasa global de lectura saludable (${globalReadRate}%).`,
+        action:
+          'Mantener la política actual de comunicados con plazo límite y seguimiento en bandeja operativa.',
+      });
+    }
+
+    return {
+      generatedAt: new Date().toISOString(),
+      summary: {
+        totalNotifications,
+        totalRead,
+        totalUnread,
+        globalReadRate,
+      },
+      flows,
+      topLaggingUsers,
+      correctives,
+    };
+  }
+
+
+
 }

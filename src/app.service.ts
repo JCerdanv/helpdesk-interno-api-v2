@@ -3,6 +3,8 @@
 import { Injectable } from '@nestjs/common';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+// [v2.5] Importa PrismaService para consultar el conteo real de tickets sin crear endpoints extra
+import { PrismaService } from './prisma/prisma.service.js';
 
 export interface SwaggerSectionsVisibility {
   showCurl: boolean;
@@ -16,12 +18,16 @@ export interface SwaggerSectionsVisibility {
 
 @Injectable()
 export class AppService {
+  // [v2.5] Inyección de PrismaService para consultar el estado real del Seed (INTACT_SEED vs MODIFIED_DATA)
+  constructor(private readonly prisma: PrismaService) {}
+
   // review: v2.4 · Archivo local para persistir la última configuración de secciones elegida por el ADMIN
   private readonly sectionsFilePath = join(
     process.cwd(),
     'data',
     'swagger-sections.json',
   );
+
 
   // review: Estado vivo de mejoras UX de Swagger inicializado desde .env (ENABLE_SWAGGER_CUSTOM_UX)
   private swaggerCustomUxEnabled =
@@ -102,16 +108,52 @@ export class AppService {
     } catch {}
   }
 
+
+  // [v2.5] Versión actualizada a v2.5.0 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.4.0 operativa';
+    return 'Help Desk Interno API v2.5.0 operativa';
   }
 
-  getSwaggerUxStatus() {
+  // [v2.5] Devuelve estado UX + validación ligera de si la BD mantiene el Seed intacto (45 tickets) o tiene cambios
+  async getSwaggerUxStatus() {
+    const seedBaseline = 45;
+    let totalTickets = seedBaseline;
+    let seedStatus: 'INTACT_SEED' | 'MODIFIED_DATA' | 'UNKNOWN' = 'UNKNOWN';
+
+    try {
+      const tickets = await this.prisma.orm.public.Ticket.select(
+        'id',
+        'createdAt',
+        'updatedAt',
+      )
+        .where((f) => f.deletedAt.isNull())
+        .all();
+
+      totalTickets = tickets.length;
+
+      // [v2.5] Detecta si cambió la cantidad base (45) o si algún ticket del seed fue editado tras su creación
+      const anyTicketEdited = tickets.some(
+        (t) =>
+          new Date(t.updatedAt).getTime() - new Date(t.createdAt).getTime() >
+          2000,
+      );
+
+      seedStatus =
+        totalTickets === seedBaseline && !anyTicketEdited
+          ? 'INTACT_SEED'
+          : 'MODIFIED_DATA';
+    } catch {}
+
     return {
       enabled: this.swaggerCustomUxEnabled,
       source: 'runtime-admin-toggle',
+      // [v2.5] Control de estado del Seed para presentaciones y manuales
+      seedBaseline,
+      totalTickets,
+      seedStatus,
     };
   }
+
 
   setSwaggerUxStatus(enabled: boolean) {
     switch (enabled) {
