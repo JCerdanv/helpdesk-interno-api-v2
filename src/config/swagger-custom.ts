@@ -305,8 +305,10 @@ export const swaggerCustomJsStr = /* js */ `
 
 
 
-
-
+            // [v2.5] Cabecera de vista previa CSV con botón explícito de descarga (funciona incluso con showResponseBody: false)
+            const headerBar = document.createElement('div');
+            headerBar.style.cssText =
+              'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;';
 
             const title = document.createElement('div');
             title.innerText =
@@ -314,9 +316,21 @@ export const swaggerCustomJsStr = /* js */ `
               (downloadLink.download || 'productividad-personal.csv') +
               ')';
             title.style.cssText =
-              'color:#38bdf8;font-weight:700;font-size:12px;margin-bottom:8px;';
-            wrapper.appendChild(title);
+              'color:#38bdf8;font-weight:700;font-size:12px;';
 
+            const dlBtn = document.createElement('a');
+            dlBtn.href = downloadLink.href;
+            dlBtn.download = downloadLink.download || 'productividad-personal.csv';
+            dlBtn.innerText = '⬇️ Descargar CSV';
+            dlBtn.style.cssText =
+              'background:#059669;color:#ffffff;text-decoration:none;border-radius:5px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;';
+
+            headerBar.appendChild(title);
+            headerBar.appendChild(dlBtn);
+            wrapper.appendChild(headerBar);
+
+
+            
             const table = document.createElement('table');
             table.style.cssText =
               'width:100%;border-collapse:collapse;font-size:12px;color:#f8fafc;';
@@ -403,9 +417,17 @@ export const swaggerCustomJsStr = /* js */ `
           'font-weight:700',
           'cursor:pointer',
         ].join(';');
-        exitBtn.addEventListener('click', () => {
-          collapseAllOpenEndpoints();
-        });
+
+
+        // [v2.5] Conecta el botón "Ver todos mis endpoints" directamente a la limpieza completa sin rebote
+        exitBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          exitFocusAndClearSearch();
+          });
+
+
+
 
         focusBanner.appendChild(msg);
         focusBanner.appendChild(exitBtn);
@@ -733,26 +755,48 @@ export const swaggerCustomJsStr = /* js */ `
           '.swagger-ui .responses-wrapper .request-url, .swagger-ui .responses-wrapper h4:has(+ .request-url) { display: none !important; }',
         );
       }
+
+
+
+      // [v2.5] Si showServerResponse es false, oculta solo la cabecera "Server response" y la columna Code/Details,
+      // permitiendo que showResponseBody, showResponseHeaders y showRequestDuration sigan operando de forma independiente
       if (cfg.showServerResponse === false) {
-        rules.push(
-          '.swagger-ui table.live-responses-table, .swagger-ui h4:has(+ table.live-responses-table), .swagger-ui .custom-extracted-meta { display: none !important; }',
-        );
+        const hasAnyInnerDetail =
+          cfg.showResponseBody !== false ||
+          cfg.showResponseHeaders !== false ||
+          cfg.showRequestDuration !== false;
+
+        if (hasAnyInnerDetail) {
+          rules.push(
+            '.swagger-ui h4:has(+ table.live-responses-table), .swagger-ui table.live-responses-table > thead, .swagger-ui table.live-responses-table td.response-col_status, .swagger-ui table.live-responses-table td.response-col_links { display: none !important; }',
+          );
+        } else {
+          rules.push(
+            '.swagger-ui table.live-responses-table, .swagger-ui h4:has(+ table.live-responses-table), .swagger-ui .custom-extracted-meta { display: none !important; }',
+          );
+        }
       }
+
       if (cfg.showResponseBody === false) {
         rules.push(
           '.swagger-ui table.live-responses-table td.response-col_description > div:has(.highlight-code), .swagger-ui table.live-responses-table td.response-col_description > h5:first-of-type { display: none !important; }',
         );
       }
+
+      // [v2.5] Oculta tanto el bloque extraído (.custom-headers-block / .custom-duration-block)
+      // como los contenedores <div> nativos de Swagger UI v5 dentro de td.response-col_description
       if (cfg.showResponseHeaders === false) {
         rules.push(
-          '.swagger-ui .custom-headers-block { display: none !important; }',
+          '.swagger-ui .custom-headers-block, .swagger-ui table.live-responses-table td.response-col_description > div:nth-of-type(2):has(h5) { display: none !important; }',
         );
       }
       if (cfg.showRequestDuration === false) {
         rules.push(
-          '.swagger-ui .custom-duration-block { display: none !important; }',
+          '.swagger-ui .custom-duration-block, .swagger-ui table.live-responses-table td.response-col_description > div:nth-of-type(3):has(h5) { display: none !important; }',
         );
       }
+
+
       if (cfg.showResponsesSpec === false) {
         rules.push(
           '.swagger-ui table.responses-table:not(.live-responses-table) { display: none !important; }',
@@ -957,11 +1001,61 @@ export const swaggerCustomJsStr = /* js */ `
 
 
   // v2.2 · Minimiza (colapsa) todos los endpoints abiertos en Swagger al cerrar sesión o expirar por inactividad
+// src/config/swagger-custom.ts
+
+  // [v2.5] Bandera que evita que el listener automático de clic reescriba el buscador mientras cerramos el Modo Enfoque
+  let isResettingFocus = false;
+
+  // v2.2 · Minimiza (colapsa) todos los endpoints abiertos en Swagger al cerrar sesión o expirar por inactividad
   function collapseAllOpenEndpoints() {
     document
       .querySelectorAll('.opblock.is-open .opblock-summary')
       .forEach((summary) => summary.click());
   }
+
+  // [v2.5] Función maestra para salir del Modo Enfoque, colapsar endpoints y limpiar el buscador sin rebote
+  function exitFocusAndClearSearch() {
+    isResettingFocus = true;
+    collapseAllOpenEndpoints();
+
+    const searchInput = document.getElementById('helpdesk-quick-search-input');
+    if (searchInput) {
+      searchInput.value = '';
+    }
+    currentSearchQuery = '';
+
+    const countBadge = document.getElementById('helpdesk-quick-search-count');
+    if (countBadge) countBadge.innerText = '';
+
+    const focusBanner = document.getElementById('helpdesk-focus-banner');
+    if (focusBanner) focusBanner.style.display = 'none';
+
+    if (window.location.hash) {
+      history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search,
+      );
+    }
+
+    const active = getActiveSession();
+    filterSwaggerByRole(active ? active.role : null);
+
+    // [v2.5] Segundo barrido tras la animación de Swagger (120 ms) y liberación de bandera
+    setTimeout(() => {
+      document.querySelectorAll('.opblock.is-open').forEach((op) => {
+        op.classList.remove('is-open');
+        const body = op.querySelector('.opblock-body');
+        if (body) body.style.display = 'none';
+      });
+      if (searchInput) searchInput.value = '';
+      currentSearchQuery = '';
+      const act = getActiveSession();
+      filterSwaggerByRole(act ? act.role : null);
+      isResettingFocus = false;
+    }, 120);
+  }
+
 
 
     // v2.2 · Colapsa automáticamente los endpoints de /auth/login tras iniciar sesión con éxito
@@ -2128,35 +2222,48 @@ export const swaggerCustomJsStr = /* js */ `
     
     input.addEventListener('input', applySearchFilter);
 
-    clearBtn.addEventListener('click', () => {
-      collapseAllOpenEndpoints();
-      input.value = '';
-      applySearchFilter();
+
+
+    clearBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      exitFocusAndClearSearch();
       input.focus();
     });
 
-    // v2.2 & v2.4.1 · Atajos de teclado Ctrl + K para enfocar y Escape para limpiar filtro y salir del endpoint abierto
-    window.addEventListener('keydown', (e) => {
-      if (!swaggerUxEnabled) return;
+    // v2.2 & [v2.5] Atajos Ctrl + K (buscar) y Escape global (limpiar filtro y salir de Modo Enfoque)
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!swaggerUxEnabled) return;
 
-      switch (true) {
-        case (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k':
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
           e.preventDefault();
           input.focus();
           input.select();
-          break;
-        case e.key === 'Escape' &&
-          (document.activeElement === input ||
-            Boolean(document.querySelector('.opblock.is-open'))):
-          collapseAllOpenEndpoints();
-          input.value = '';
-          applySearchFilter();
-          if (document.activeElement === input) input.blur();
-          break;
-        default:
-          break;
-      }
-    });
+          return;
+        }
+
+        if (e.key === 'Escape') {
+          const broadcastModal = document.getElementById('helpdesk-broadcast-modal');
+          if (broadcastModal && broadcastModal.style.display === 'flex') {
+            broadcastModal.style.display = 'none';
+            return;
+          }
+
+          if (
+            input.value.trim().length > 0 ||
+            currentSearchQuery.trim().length > 0 ||
+            document.querySelector('.opblock.is-open')
+          ) {
+            e.preventDefault();
+            exitFocusAndClearSearch();
+            if (document.activeElement === input) input.blur();
+          }
+        }
+      },
+      true,
+    );
+
 
 
     wrap.appendChild(icon);
@@ -2260,7 +2367,9 @@ export const swaggerCustomJsStr = /* js */ `
       document.body.dataset.autoSearchBound = 'true';
 
       document.addEventListener('click', (e) => {
-        if (!swaggerUxEnabled) return;
+        // [v2.5] Ignora clics sintéticos generados al limpiar o salir del Modo Enfoque
+        if (!swaggerUxEnabled || isResettingFocus) return;
+
         const summary = e.target.closest('.opblock-summary');
         if (!summary) return;
 
@@ -2315,6 +2424,8 @@ export const swaggerCustomJsStr = /* js */ `
     }
 
     let isOpen = false;
+    // [v2.5] Caché de última lectura KPI para apertura inmediata (0 ms) al reabrir el Dashboard
+    let lastMetricsData = null;
 
     const hidePanel = () => {
       isOpen = false;
@@ -2421,11 +2532,16 @@ export const swaggerCustomJsStr = /* js */ `
         return;
       }
 
-      panel.innerHTML = '';
-      const loadingMsg = document.createElement('div');
-      loadingMsg.style.cssText = 'color:#94a3b8;font-size:12px;';
-      loadingMsg.textContent = '⏳ Cargando métricas en vivo desde /api/tasks/metrics...';
-      panel.appendChild(loadingMsg);
+
+      // [v2.5] Solo muestra mensaje de carga la primera vez; en reaperturas mantiene el panel visible al instante
+      if (!lastMetricsData) {
+        panel.innerHTML = '';
+        const loadingMsg = document.createElement('div');
+        loadingMsg.style.cssText = 'color:#94a3b8;font-size:12px;';
+        loadingMsg.textContent =
+          '⏳ Cargando métricas en vivo desde /api/tasks/metrics...';
+        panel.appendChild(loadingMsg);
+      }
 
       try {
         const res = await originalFetch('/api/tasks/metrics', {
@@ -2442,6 +2558,8 @@ export const swaggerCustomJsStr = /* js */ `
         }
 
         const data = await res.json();
+        // [v2.5] Guarda instantánea en memoria para reaperturas sin espera
+        lastMetricsData = data;
         const total = Number(data.totalTickets || 0);
         const tech = data.technicalSupport || null;
         const internal = data.internalCoordination || null;
@@ -3113,19 +3231,20 @@ export const swaggerCustomJsStr = /* js */ `
           container.appendChild(cItem);
         });
 
-        // [v2.5] 4. Botón PDF con control de pop-up y fidelidad de color al imprimir
+
+
+
+
+        // [v2.5] 4. Botón PDF en proceso aislado (Blob + noopener) para nunca bloquear la pestaña de Swagger
         pdfBtn.onclick = () => {
-          const win = window.open('', '_blank', 'width=860,height=740');
-          if (!win) {
-            window.alert('Habilita las ventanas emergentes (pop-ups) en tu navegador para generar el informe PDF.');
-            return;
-          }
           const esc = (s) =>
             String(s ?? '')
               .replace(/&/g, '&amp;')
               .replace(/</g, '&lt;')
               .replace(/>/g, '&gt;');
-          const dateStr = new Date(audit.generatedAt || Date.now()).toLocaleString('es-PE');
+          const dateStr = new Date(audit.generatedAt || Date.now()).toLocaleString(
+            'es-PE',
+          );
 
           const flowRows = flowsList
             .map(
@@ -3175,44 +3294,63 @@ export const swaggerCustomJsStr = /* js */ `
             )
             .join('');
 
-          win.document.write(
+          const htmlContent =
             '<!doctype html><html><head><meta charset="utf-8"><title>Evaluación Comunicación Interna - Help Desk v2.5</title>' +
-              '<style>@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}' +
-              'body{font-family:system-ui,sans-serif;padding:32px;color:#0f172a;line-height:1.5;}' +
-              'h1{font-size:19px;border-bottom:2px solid #0284c7;padding-bottom:8px;margin-bottom:6px;}' +
-              'h2{font-size:14px;color:#0369a1;margin-top:20px;margin-bottom:8px;}' +
-              '.meta{font-size:12px;color:#475569;margin-bottom:18px;}' +
-              'table{width:100%;border-collapse:collapse;font-size:12px;}' +
-              'th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}th{background:#f1f5f9;}' +
-              '.box{background:#f8fafc;border-left:4px solid #f59e0b;padding:10px 14px;margin-top:10px;font-size:12px;}</style></head><body>' +
-              '<h1>Informe Ejecutivo · Evaluación de Comunicación y Respuesta por Grupos</h1>' +
-              '<div class="meta">Help Desk Interno API v2.5 · Generado por: ' +
-              esc(active.email) +
-              ' · Fecha: ' +
-              esc(dateStr) +
-              ' · Efectividad global: <strong>' +
-              (audit.summary?.globalReadRate ?? 0) +
-              '%</strong> (' +
-              (audit.summary?.totalRead ?? 0) +
-              '/' +
-              (audit.summary?.totalNotifications ?? 0) +
-              ')</div>' +
-              '<h2>1. Matriz de Efectividad por Canal Direccional</h2>' +
-              '<table><tr><th>Flujo de Comunicación</th><th>Enviadas</th><th>Leídas</th><th>Pendientes</th><th>Efectividad</th></tr>' +
-              flowRows +
-              '</table>' +
-              '<h2>2. Detalle de Usuarios con Mayor Rezago de Confirmación</h2>' +
-              '<ul>' +
-              lagRows +
-              '</ul>' +
-              '<h2>3. Plan de Correctivos y Mejoras Sugeridas (Nivel Administración)</h2>' +
-              '<div class="box"><ul>' +
-              corrRows +
-              '</ul></div>' +
-              '<script>window.onload=function(){window.print();};</scr' + 'ipt></body></html>',
-          );
-          win.document.close();
+            '<style>@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}.toolbar{display:none !important;}}' +
+            'body{font-family:system-ui,sans-serif;padding:28px 32px;color:#0f172a;line-height:1.5;}' +
+            '.toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px;padding-bottom:10px;border-bottom:1px solid #cbd5e1;}' +
+            '.btn-print{background:#0284c7;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer;}' +
+            '.btn-close{background:#475569;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer;}' +
+            'h1{font-size:19px;border-bottom:2px solid #0284c7;padding-bottom:8px;margin-bottom:6px;}' +
+            'h2{font-size:14px;color:#0369a1;margin-top:20px;margin-bottom:8px;}' +
+            '.meta{font-size:12px;color:#475569;margin-bottom:18px;}' +
+            'table{width:100%;border-collapse:collapse;font-size:12px;}' +
+            'th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}th{background:#f1f5f9;}' +
+            '.box{background:#f8fafc;border-left:4px solid #f59e0b;padding:10px 14px;margin-top:10px;font-size:12px;}</style></head><body>' +
+            '<div class="toolbar">' +
+            '<button class="btn-print" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>' +
+            '<button class="btn-close" onclick="window.close()">✖ Cerrar vista previa</button>' +
+            '</div>' +
+            '<h1>Informe Ejecutivo · Evaluación de Comunicación y Respuesta por Grupos</h1>' +
+            '<div class="meta">Help Desk Interno API v2.5 · Generado por: ' +
+            esc(active.email) +
+            ' · Fecha: ' +
+            esc(dateStr) +
+            ' · Efectividad global: <strong>' +
+            (audit.summary?.globalReadRate ?? 0) +
+            '%</strong> (' +
+            (audit.summary?.totalRead ?? 0) +
+            '/' +
+            (audit.summary?.totalNotifications ?? 0) +
+            ')</div>' +
+            '<h2>1. Matriz de Efectividad por Canal Direccional</h2>' +
+            '<table><tr><th>Flujo de Comunicación</th><th>Enviadas</th><th>Leídas</th><th>Pendientes</th><th>Efectividad</th></tr>' +
+            flowRows +
+            '</table>' +
+            '<h2>2. Detalle de Usuarios con Mayor Rezago de Confirmación</h2>' +
+            '<ul>' +
+            lagRows +
+            '</ul>' +
+            '<h2>3. Plan de Correctivos y Mejoras Sugeridas (Nivel Administración)</h2>' +
+            '<div class="box"><ul>' +
+            corrRows +
+            '</ul></div>' +
+            '</body></html>';
+
+          const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+          const blobUrl = URL.createObjectURL(blob);
+          const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+          if (!win) {
+            URL.revokeObjectURL(blobUrl);
+            window.alert(
+              'Habilita las ventanas emergentes (pop-ups) en tu navegador para generar el informe PDF.',
+            );
+            return;
+          }
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
         };
+
+
       } catch {
         container.textContent = 'Error de conexión al evaluar comunicación interna.';
       }
