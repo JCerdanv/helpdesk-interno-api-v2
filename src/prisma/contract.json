@@ -20,6 +20,10 @@
       "model": "RefreshToken",
       "namespace": "public"
     },
+    "system_configs": {
+      "model": "SystemConfig",
+      "namespace": "public"
+    },
     "ticket_histories": {
       "model": "TicketHistory",
       "namespace": "public"
@@ -667,6 +671,93 @@
               "table": "refresh_tokens"
             }
           },
+          "SystemConfig": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "maintenanceMessage": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "maintenanceMode": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "registrationClosed": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "updatedBy": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {},
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "maintenanceMessage": {
+                  "column": "maintenanceMessage"
+                },
+                "maintenanceMode": {
+                  "column": "maintenanceMode"
+                },
+                "registrationClosed": {
+                  "column": "registrationClosed"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "updatedBy": {
+                  "column": "updatedBy"
+                }
+              },
+              "namespaceId": "public",
+              "table": "system_configs"
+            }
+          },
           "Ticket": {
             "fields": {
               "assigneeId": {
@@ -1259,6 +1350,13 @@
                   "kind": "scalar"
                 }
               },
+              "preferences": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/json@1",
+                  "kind": "scalar"
+                }
+              },
               "role": {
                 "nullable": false,
                 "type": {
@@ -1416,6 +1514,9 @@
                 },
                 "phone": {
                   "column": "phone"
+                },
+                "preferences": {
+                  "column": "preferences"
                 },
                 "role": {
                   "column": "role"
@@ -1946,6 +2047,71 @@
                   ]
                 }
               ]
+            },
+            "system_configs": {
+              "columns": {
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "maintenanceMessage": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "maintenanceMode": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "registrationClosed": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "updatedBy": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
             },
             "ticket_histories": {
               "columns": {
@@ -2497,6 +2663,11 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "preferences": {
+                  "codecId": "pg/json@1",
+                  "dataType": "pg/json",
+                  "nullable": true
+                },
                 "role": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -2624,10 +2795,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "ecca6819201ccde03dea260967d26b4580d25ae52efe085753e44f977b51ff88"
+    "storageHash": "cbc88b1a6f8d029f6fe554527f41389f9511cdca300563e01c3144c40ab7461f"
   },
   "execution": {
-    "executionHash": "806f3828dcdf3c198614d25e38bd8b7b42d776ad9e1ac1ab1b414bf087b7e258",
+    "executionHash": "05f4fad452a76281a3274b2418456fb912f36d009a69bc7ac04373f6f53c1da0",
     "mutations": {
       "defaults": [
         {
@@ -2769,6 +2940,41 @@
           "ref": {
             "entry": "refresh_tokens",
             "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "system_configs",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "system_configs",
+            "field": "updatedAt",
             "namespace": "public"
           }
         },

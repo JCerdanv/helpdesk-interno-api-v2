@@ -1,8 +1,9 @@
 // src/auth/auth.service.spec.ts
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { AppService } from '../app.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -36,6 +37,9 @@ describe('AuthService', () => {
   };
 
   beforeEach(async () => {
+    // [v2.6 · NEW] Silencia advertencias controladas del Logger durante pruebas unitarias
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+
     findUser = vi.fn().mockResolvedValue(null);
     updateUser = vi.fn().mockResolvedValue({});
     signAsync = vi.fn().mockResolvedValue('signed-jwt-token');
@@ -87,6 +91,18 @@ describe('AuthService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
+        {
+          provide: AppService,
+          useValue: {
+            getAccessControl: vi.fn().mockResolvedValue({
+              maintenanceMode: false,
+              registrationClosed: false,
+              maintenanceMessage: '',
+              updatedBy: null,
+              updatedAt: null,
+            }),
+          },
+        },
         {
           provide: PrismaService,
           useValue: {
@@ -141,8 +157,6 @@ describe('AuthService', () => {
     );
     expect(createUser).not.toHaveBeenCalled();
   });
-
-  
 
   it('rejects passwords longer than bcrypt supports before querying the database', async () => {
     await expect(

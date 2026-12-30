@@ -72,5 +72,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_INTERCEPTOR, useClass: LastSeenInterceptor },
   ],
+  // [v2.6 · NEW] Exporta AppService para compartir la caché de 10s con AuthModule
+  exports: [AppService],
 })
 export class AppModule {}
+

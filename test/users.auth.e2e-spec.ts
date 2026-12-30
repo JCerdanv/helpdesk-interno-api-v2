@@ -122,8 +122,46 @@ function createPrismaMock(users: TestUser[]) {
     })),
   };
 
-  return { orm: { public: { User: userModel } } };
+  // [v2.6 · UPDATE] Incluye RefreshToken en el mock para soportar rotación de tokens en login()
+  const refreshTokenModel = {
+    create: vi.fn().mockResolvedValue({ id: 'rt-test-1' }),
+    select: vi.fn(),
+    where: vi.fn(() => ({
+      update: vi.fn().mockResolvedValue({}),
+    })),
+  };
+
+  // [v2.6 · NEW] Mock de SystemConfig para que getAccessControl() devuelva valores por defecto
+  const systemConfigModel = {
+    select: vi.fn(() => ({
+      where: vi.fn(() => ({
+        first: vi.fn().mockResolvedValue(null),
+      })),
+      create: vi.fn().mockResolvedValue({
+        id: 'global',
+        maintenanceMode: false,
+        registrationClosed: false,
+        maintenanceMessage: '',
+        updatedBy: null,
+        updatedAt: null,
+      }),
+    })),
+  };
+
+  return {
+    orm: {
+      public: {
+        User: userModel,
+        RefreshToken: refreshTokenModel,
+        SystemConfig: systemConfigModel,
+      },
+    },
+  };
 }
+
+
+
+
 
 describe('Users authorization (e2e)', () => {
   let app: INestApplication;
@@ -131,6 +169,7 @@ describe('Users authorization (e2e)', () => {
   let users: TestUser[];
 
   beforeEach(async () => {
+    process.env['JWT_SECRET'] = 'integration-test-secret-of-at-least-32-bytes'; // <-- AGREGAR ESTA LÍNEA
     const password = await bcrypt.hash('ClaveSegura123', 10);
     const now = new Date('2026-01-01T00:00:00.000Z');
     users = [

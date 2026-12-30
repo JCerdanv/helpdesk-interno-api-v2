@@ -6,6 +6,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { AppService } from '../app.service.js';
 
 type CreatedUserInput = {
   name: string;
@@ -97,6 +98,18 @@ describe('AuthService', () => {
                   cb({ orm: ormMock }),
               ),
             },
+          },
+        },
+        {
+          provide: AppService,
+          useValue: {
+            getAccessControl: vi.fn().mockResolvedValue({
+              maintenanceMode: false,
+              registrationClosed: false,
+              maintenanceMessage: '',
+              updatedBy: null,
+              updatedAt: null,
+            }),
           },
         },
         {

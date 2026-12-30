@@ -6,6 +6,7 @@ import {
   Get,
   NotFoundException,
   Patch,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -13,7 +14,11 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsBoolean } from 'class-validator';
+import { IsBoolean, IsOptional, IsString } from 'class-validator';
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from './common/decorators/current-user.decorator.js';
 import { Public } from './common/decorators/public.decorator.js';
 import { Roles } from './common/decorators/roles.decorator.js';
 import { UpdateSwaggerSectionsDto } from './dto/update-swagger-sections.dto.js';
@@ -22,6 +27,21 @@ import { AppService } from './app.service.js';
 class ToggleSwaggerUxDto {
   @IsBoolean({ message: 'El campo enabled debe ser booleano (true o false).' })
   enabled!: boolean;
+}
+
+// [v2.6 · NEW] DTO para actualizar modo mantenimiento y cierre de registro público
+class UpdateAccessControlDto {
+  @IsOptional()
+  @IsBoolean({ message: 'maintenanceMode debe ser booleano (true o false).' })
+  maintenanceMode?: boolean;
+
+  @IsOptional()
+  @IsBoolean({ message: 'registrationClosed debe ser booleano (true o false).' })
+  registrationClosed?: boolean;
+
+  @IsOptional()
+  @IsString({ message: 'maintenanceMessage debe ser un texto.' })
+  maintenanceMessage?: string;
 }
 
 @ApiTags('Sistema')
@@ -36,29 +56,65 @@ export class AppController {
     return this.appService.getHello();
   }
 
-  // review: Endpoint ligero de monitoreo (GET /api/health) para UptimeRobot sin consultar base de datos
+  // [v2.6 · NEW] Endpoint de monitoreo (GET /api/health) con consulta real a Supabase
   @Public()
   @Get('health')
-  healthCheck() {
-    // review: Controla mediante .env (ENABLE_HEALTH_CHECK=true) si el monitoreo público está activo
+  async healthCheck() {
     switch (process.env.ENABLE_HEALTH_CHECK) {
       case 'true':
         break;
       default:
-        // review: Lanza 404 uniforme (capturado por AllExceptionsFilter) cuando la variable no es 'true'
         throw new NotFoundException('El endpoint de salud está deshabilitado.');
     }
 
-    // review: Retorna estado mínimo en memoria para mantener activo el contenedor gratuito en Render
+    const dbConnected = await this.appService.checkDatabaseHealth();
+    if (!dbConnected) {
+      throw new ServiceUnavailableException(
+        'Base de datos PostgreSQL (Supabase) no disponible.',
+      );
+    }
+
     return {
       status: 'ok',
       service: 'HelpDesk_v2',
+      database: 'connected',
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     };
   }
 
-  // review: Consulta pública para que Swagger UI sepa en vivo si debe mostrar o apagar sus mejoras UX
+  // [v2.6 · NEW] Consulta pública de estado de mantenimiento y cierre de registro
+  @Public()
+  @Get('system/access-control')
+  @ApiOperation({
+    summary: '[PÚBLICO] Consultar estado de mantenimiento y cierre de registro',
+    description:
+      'Indica si el sistema tiene los accesos cerrados por mantenimiento/auditoría o el registro de nuevos usuarios deshabilitado.',
+  })
+  getSystemAccessControl() {
+    return this.appService.getAccessControl();
+  }
+
+  // [v2.6 · NEW] Interruptor exclusivo para ADMIN (el ADMIN nunca queda restringido)
+  @Patch('system/access-control')
+  @Roles('ADMIN')
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: '[ADMIN] Activar o desactivar cierre de accesos / cierre de registro',
+    description:
+      'Persiste en PostgreSQL el bloqueo de accesos para AGENTE/EMPLEADO y/o el cierre de registro público. El ADMIN conserva acceso total.',
+  })
+  async updateSystemAccessControl(
+    @Body() dto: UpdateAccessControlDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    const state = await this.appService.updateAccessControl(dto, actor.ecorreo);
+    return {
+      message: 'Política de acceso y mantenimiento actualizada en base de datos.',
+      accessControl: state,
+    };
+  }
+
   @Public()
   @Get('swagger-ux')
   @ApiOperation({
@@ -68,7 +124,6 @@ export class AppController {
     return this.appService.getSwaggerUxStatus();
   }
 
-  // review: Interruptor exclusivo para ADMIN que activa o desactiva en vivo todas las mejoras UX de Swagger
   @Patch('swagger-ux')
   @Roles('ADMIN')
   @ApiBearerAuth('bearer')
@@ -88,7 +143,6 @@ export class AppController {
     return this.appService.setSwaggerUxStatus(dto.enabled);
   }
 
-  // review: v2.3 · Consulta pública de visibilidad granular de cajas en Swagger UI
   @Public()
   @Get('swagger-ux/sections')
   @ApiOperation({
@@ -100,7 +154,6 @@ export class AppController {
     return this.appService.getSwaggerSections();
   }
 
-  // review: v2.3 · Actualiza en vivo qué cajas específicas de Swagger UI se muestran u ocultan
   @Patch('swagger-ux/sections')
   @Roles('ADMIN')
   @ApiBearerAuth('bearer')
