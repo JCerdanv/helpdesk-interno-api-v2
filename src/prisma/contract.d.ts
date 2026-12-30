@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'ecca6819201ccde03dea260967d26b4580d25ae52efe085753e44f977b51ff88'>;
+  StorageHashBase<'cbc88b1a6f8d029f6fe554527f41389f9511cdca300563e01c3144c40ab7461f'>;
 export type ExecutionHash =
-  ExecutionHashBase<'806f3828dcdf3c198614d25e38bd8b7b42d776ad9e1ac1ab1b414bf087b7e258'>;
+  ExecutionHashBase<'05f4fad452a76281a3274b2418456fb912f36d009a69bc7ac04373f6f53c1da0'>;
 export type ProfileHash =
   ProfileHashBase<'acce1918cc027c4643d54a338c3244818bcb05a68c5bf3bee655dc1ed12e8310'>;
 
@@ -416,6 +416,16 @@ export namespace Models {
     user: public_User;
     readonly [RelationKeys]?: 'user';
   };
+  export type public_SystemConfig = {
+    createdAt: FieldOutputTypes['public']['SystemConfig']['createdAt'];
+    id: FieldOutputTypes['public']['SystemConfig']['id'];
+    maintenanceMessage: FieldOutputTypes['public']['SystemConfig']['maintenanceMessage'];
+    maintenanceMode: FieldOutputTypes['public']['SystemConfig']['maintenanceMode'];
+    registrationClosed: FieldOutputTypes['public']['SystemConfig']['registrationClosed'];
+    updatedAt: FieldOutputTypes['public']['SystemConfig']['updatedAt'];
+    updatedBy: FieldOutputTypes['public']['SystemConfig']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
   export type public_Ticket = {
     assigneeId: FieldOutputTypes['public']['Ticket']['assigneeId'];
     categoryId: FieldOutputTypes['public']['Ticket']['categoryId'];
@@ -474,6 +484,7 @@ export namespace Models {
     name: FieldOutputTypes['public']['User']['name'];
     password: FieldOutputTypes['public']['User']['password'];
     phone: FieldOutputTypes['public']['User']['phone'];
+    preferences: FieldOutputTypes['public']['User']['preferences'];
     role: FieldOutputTypes['public']['User']['role'];
     tokenVersion: FieldOutputTypes['public']['User']['tokenVersion'];
     updatedAt: FieldOutputTypes['public']['User']['updatedAt'];
@@ -499,6 +510,7 @@ export declare const models: {
     Comment: Models.public_Comment;
     Notification: Models.public_Notification;
     RefreshToken: Models.public_RefreshToken;
+    SystemConfig: Models.public_SystemConfig;
     Ticket: Models.public_Ticket;
     TicketHistory: Models.public_TicketHistory;
     User: Models.public_User;
@@ -924,6 +936,67 @@ type ContractBase = Omit<
                   };
                 },
               ];
+            };
+            readonly system_configs: {
+              columns: {
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly maintenanceMessage: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly maintenanceMode: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly registrationClosed: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
             };
             readonly ticket_histories: {
               columns: {
@@ -1363,6 +1436,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly preferences: {
+                  readonly dataType: 'pg/json';
+                  readonly codecId: 'pg/json@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly role: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1469,6 +1548,10 @@ type ContractBase = Omit<
     readonly refresh_tokens: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'RefreshToken';
+    };
+    readonly system_configs: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'SystemConfig';
     };
     readonly ticket_histories: {
       readonly namespace: 'public' & NamespaceId;
@@ -1798,6 +1881,60 @@ type ContractBase = Omit<
                 readonly tokenHash: { readonly column: 'tokenHash' };
                 readonly userAgent: { readonly column: 'userAgent' };
                 readonly userId: { readonly column: 'userId' };
+              };
+            };
+          };
+          readonly SystemConfig: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly maintenanceMessage: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly maintenanceMode: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly registrationClosed: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'system_configs';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly id: { readonly column: 'id' };
+                readonly maintenanceMessage: { readonly column: 'maintenanceMessage' };
+                readonly maintenanceMode: { readonly column: 'maintenanceMode' };
+                readonly registrationClosed: { readonly column: 'registrationClosed' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
               };
             };
           };
@@ -2158,6 +2295,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly preferences: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/json@1' };
+              };
               readonly role: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -2258,6 +2399,7 @@ type ContractBase = Omit<
                 readonly name: { readonly column: 'name' };
                 readonly password: { readonly column: 'password' };
                 readonly phone: { readonly column: 'phone' };
+                readonly preferences: { readonly column: 'preferences' };
                 readonly role: { readonly column: 'role' };
                 readonly tokenVersion: { readonly column: 'tokenVersion' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
@@ -2487,6 +2629,35 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'refresh_tokens';
             readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'system_configs';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'system_configs';
+            readonly field: 'updatedAt';
             readonly namespace: 'public';
           };
         },

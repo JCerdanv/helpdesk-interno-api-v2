@@ -3,7 +3,6 @@
 import { Injectable } from '@nestjs/common';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-// [v2.5] Importa PrismaService para consultar el conteo real de tickets sin crear endpoints extra
 import { PrismaService } from './prisma/prisma.service.js';
 
 export interface SwaggerSectionsVisibility {
@@ -16,9 +15,17 @@ export interface SwaggerSectionsVisibility {
   showResponsesSpec: boolean;
 }
 
+// [v2.6 · NEW] Estado de control de acceso global persistido en PostgreSQL
+export interface SystemAccessControlState {
+  maintenanceMode: boolean;
+  registrationClosed: boolean;
+  maintenanceMessage: string;
+  updatedBy: string | null;
+  updatedAt: Date | string | null;
+}
+
 @Injectable()
 export class AppService {
-  // [v2.5] Inyección de PrismaService para consultar el estado real del Seed (INTACT_SEED vs MODIFIED_DATA)
   constructor(private readonly prisma: PrismaService) {}
 
   // review: v2.4 · Archivo local para persistir la última configuración de secciones elegida por el ADMIN
@@ -28,7 +35,6 @@ export class AppService {
     'swagger-sections.json',
   );
 
-
   // review: Estado vivo de mejoras UX de Swagger inicializado desde .env (ENABLE_SWAGGER_CUSTOM_UX)
   private swaggerCustomUxEnabled =
     process.env['ENABLE_SWAGGER_CUSTOM_UX'] !== 'false';
@@ -36,6 +42,13 @@ export class AppService {
   // review: v2.3 & v2.4 · Visibilidad granular cargada desde disco (o .env si es la primera vez)
   private swaggerSections: SwaggerSectionsVisibility =
     this.loadSwaggerSections();
+
+  // [v2.6 · NEW] Caché en memoria de 10 segundos para evitar consultar SystemConfig en cada petición HTTP
+  private accessControlCache: {
+    data: SystemAccessControlState;
+    expiresAt: number;
+  } | null = null;
+  private readonly accessControlTtlMs = 10_000;
 
   private parseEnvBool(key: string, fallback = true): boolean {
     const raw = process.env[key];
@@ -108,10 +121,140 @@ export class AppService {
     } catch {}
   }
 
-
-  // [v2.5] Versión actualizada a v2.5.0 en la ruta raíz
+  // [v2.6 · UPDATE] Versión actualizada a v2.6.0 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.5.0 operativa';
+    return 'Help Desk Interno API v2.6.0 operativa';
+  }
+
+  // [v2.6 · NEW] Consulta real mínima a PostgreSQL (Supabase) para evitar pausa por inactividad de 7 días
+  async checkDatabaseHealth(): Promise<boolean> {
+    try {
+      await this.prisma.orm.public.Category.select('id').first();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // [v2.6 · NEW] Consulta (o inicializa) la configuración global con caché de 10 segundos
+  async getAccessControl(): Promise<SystemAccessControlState> {
+    const now = Date.now();
+    if (this.accessControlCache && this.accessControlCache.expiresAt > now) {
+      return this.accessControlCache.data;
+    }
+
+    const defaultMsg =
+      'Sistema en mantenimiento o auditoría programada. Solo personal Administrador tiene acceso temporalmente.';
+
+    try {
+      let cfg = await this.prisma.orm.public.SystemConfig.select(
+        'id',
+        'maintenanceMode',
+        'registrationClosed',
+        'maintenanceMessage',
+        'updatedBy',
+        'updatedAt',
+      )
+        .where({ id: 'global' })
+        .first();
+
+      if (!cfg) {
+        cfg = await this.prisma.orm.public.SystemConfig.select(
+          'id',
+          'maintenanceMode',
+          'registrationClosed',
+          'maintenanceMessage',
+          'updatedBy',
+          'updatedAt',
+        ).create({
+          id: 'global',
+          maintenanceMode: false,
+          registrationClosed: false,
+          maintenanceMessage: defaultMsg,
+        });
+      }
+
+      const state: SystemAccessControlState = {
+        maintenanceMode: cfg.maintenanceMode,
+        registrationClosed: cfg.registrationClosed,
+        maintenanceMessage: cfg.maintenanceMessage ?? defaultMsg,
+        updatedBy: cfg.updatedBy ?? null,
+        updatedAt: cfg.updatedAt ?? null,
+      };
+
+      this.accessControlCache = {
+        data: state,
+        expiresAt: now + this.accessControlTtlMs,
+      };
+      return state;
+    } catch {
+      return {
+        maintenanceMode: false,
+        registrationClosed: false,
+        maintenanceMessage: defaultMsg,
+        updatedBy: null,
+        updatedAt: null,
+      };
+    }
+  }
+
+  // [v2.6 · NEW] Actualiza en PostgreSQL y refresca la caché al instante (0 ms de espera para el ADMIN)
+  async updateAccessControl(
+    patch: {
+      maintenanceMode?: boolean;
+      registrationClosed?: boolean;
+      maintenanceMessage?: string;
+    },
+    adminEmail: string,
+  ): Promise<SystemAccessControlState> {
+    const current = await this.getAccessControl();
+
+    const nextMaintenance =
+      typeof patch.maintenanceMode === 'boolean'
+        ? patch.maintenanceMode
+        : current.maintenanceMode;
+    const nextRegistration =
+      typeof patch.registrationClosed === 'boolean'
+        ? patch.registrationClosed
+        : current.registrationClosed;
+    const nextMessage =
+      typeof patch.maintenanceMessage === 'string' &&
+      patch.maintenanceMessage.trim().length > 0
+        ? patch.maintenanceMessage.trim()
+        : current.maintenanceMessage;
+
+    const updated = await this.prisma.orm.public.SystemConfig.select(
+      'id',
+      'maintenanceMode',
+      'registrationClosed',
+      'maintenanceMessage',
+      'updatedBy',
+      'updatedAt',
+    )
+      .where({ id: 'global' })
+      .update({
+        maintenanceMode: nextMaintenance,
+        registrationClosed: nextRegistration,
+        maintenanceMessage: nextMessage,
+        updatedBy: adminEmail,
+      });
+
+    const nextState: SystemAccessControlState = {
+      maintenanceMode: updated?.maintenanceMode ?? nextMaintenance,
+      registrationClosed: updated?.registrationClosed ?? nextRegistration,
+      maintenanceMessage: updated?.maintenanceMessage ?? nextMessage,
+      updatedBy: updated?.updatedBy ?? adminEmail,
+      updatedAt: updated?.updatedAt ?? new Date().toISOString(),
+    };
+
+
+    // [v2.6 · NEW] Actualiza caché inmediatamente para que el cambio surta efecto al instante
+    this.accessControlCache = {
+      data: nextState,
+      expiresAt: Date.now() + this.accessControlTtlMs,
+    };
+
+    return nextState;
   }
 
   // [v2.5] Devuelve estado UX + validación ligera de si la BD mantiene el Seed intacto (45 tickets) o tiene cambios
@@ -131,7 +274,6 @@ export class AppService {
 
       totalTickets = tickets.length;
 
-      // [v2.5] Detecta si cambió la cantidad base (45) o si algún ticket del seed fue editado tras su creación
       const anyTicketEdited = tickets.some(
         (t) =>
           new Date(t.updatedAt).getTime() - new Date(t.createdAt).getTime() >
@@ -147,13 +289,11 @@ export class AppService {
     return {
       enabled: this.swaggerCustomUxEnabled,
       source: 'runtime-admin-toggle',
-      // [v2.5] Control de estado del Seed para presentaciones y manuales
       seedBaseline,
       totalTickets,
       seedStatus,
     };
   }
-
 
   setSwaggerUxStatus(enabled: boolean) {
     switch (enabled) {

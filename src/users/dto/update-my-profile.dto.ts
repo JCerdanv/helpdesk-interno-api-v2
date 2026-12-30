@@ -1,14 +1,55 @@
 // src/users/dto/update-my-profile.dto.ts
 
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsEmail,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+
+// [v2.6 · NEW] DTO para validar preferencias visuales persistentes del usuario
+export class UserPreferencesDto {
+  @ApiPropertyOptional({ example: true, description: 'Mostrar bloque Curl en Swagger UI' })
+  @IsOptional()
+  @IsBoolean({ message: 'showCurl debe ser booleano.' })
+  showCurl?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Mostrar bloque Request URL' })
+  @IsOptional()
+  @IsBoolean({ message: 'showRequestUrl debe ser booleano.' })
+  showRequestUrl?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Mostrar tabla Server response' })
+  @IsOptional()
+  @IsBoolean({ message: 'showServerResponse debe ser booleano.' })
+  showServerResponse?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Mostrar sub-bloque Response body' })
+  @IsOptional()
+  @IsBoolean({ message: 'showResponseBody debe ser booleano.' })
+  showResponseBody?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Mostrar sub-bloque Response headers' })
+  @IsOptional()
+  @IsBoolean({ message: 'showResponseHeaders debe ser booleano.' })
+  showResponseHeaders?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Mostrar bloque Request duration' })
+  @IsOptional()
+  @IsBoolean({ message: 'showRequestDuration debe ser booleano.' })
+  showRequestDuration?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Mostrar tabla estática Code | Description' })
+  @IsOptional()
+  @IsBoolean({ message: 'showResponsesSpec debe ser booleano.' })
+  showResponsesSpec?: boolean;
+}
 
 export class UpdateMyProfileDto {
   @ApiPropertyOptional({
@@ -50,4 +91,16 @@ export class UpdateMyProfileDto {
   @IsString({ message: 'La contraseña debe ser un texto.' })
   @MinLength(8, { message: 'La contraseña debe tener al menos 8 caracteres.' })
   password?: string;
+
+
+  // [v2.6 · NEW] Preferencias personales persistentes en PostgreSQL
+  @ApiPropertyOptional({
+    type: UserPreferencesDto,
+    description: 'Preferencias personales persistentes del usuario (sincronizadas entre navegadores).',
+  })
+  @IsOptional()
+  @IsObject({ message: 'preferences debe ser un objeto válido.' })
+  @ValidateNested()
+  @Type(() => UserPreferencesDto)
+  preferences?: UserPreferencesDto;
 }

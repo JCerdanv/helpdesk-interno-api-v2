@@ -21,7 +21,7 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer())
       .get('/')
       .expect(200)
-      .expect('Hello World!');
+      .expect('Help Desk Interno API v2.6.0 operativa');
   });
 
   afterEach(async () => {

@@ -724,11 +724,28 @@ export const swaggerCustomJsStr = /* js */ `
     } catch {}
   }
 
+  
   // v2.4 · Aplica visibilidad granular priorizando la preferencia guardada del usuario logueado sobre .env
+  // [v2.6 · UPDATE] Aplica visibilidad granular sincronizando con PostgreSQL (GET /api/auth/profile -> preferences)
   async function syncSwaggerSectionsVisibility() {
     try {
       const active = getActiveSession();
       let cfg = active ? getUserSectionsPref(active.userId) : null;
+
+      if (active && active.token) {
+        try {
+          const profileRes = await originalFetch('/api/auth/profile', {
+            headers: { Authorization: 'Bearer ' + active.token },
+          });
+          if (profileRes.ok) {
+            const profile = await profileRes.json();
+            if (profile && profile.preferences && typeof profile.preferences === 'object') {
+              cfg = { ...(cfg || {}), ...profile.preferences };
+              saveUserSectionsPref(active.userId, cfg);
+            }
+          }
+        } catch {}
+      }
 
       if (!cfg) {
         const res = await originalFetch('/api/swagger-ux/sections');
@@ -976,6 +993,24 @@ export const swaggerCustomJsStr = /* js */ `
 
     
     // review: v2.1, v2.3 & v2.4 · Sincroniza al instante y guarda preferencia por usuario
+    // [v2.6 · NEW] Sincroniza preferencias visuales al instante cuando el usuario guarda PATCH /api/users/me
+    if (
+      url.includes('/users/me') &&
+      (init.method || 'GET').toUpperCase() === 'PATCH' &&
+      response.ok
+    ) {
+      try {
+        const cloned = response.clone();
+        const data = await cloned.json();
+        const currentUser = getActiveSession();
+        if (currentUser && data?.user?.preferences) {
+          saveUserSectionsPref(currentUser.userId, data.user.preferences);
+          void syncSwaggerSectionsVisibility();
+        }
+      } catch {}
+    }
+
+    // review: v2.1, v2.3 & v2.4 · Sincroniza al instante y guarda preferencia por usuario
     if (url.includes('/swagger-ux') && response.ok) {
       if (
         url.includes('/swagger-ux/sections') &&
@@ -1158,7 +1193,10 @@ export const swaggerCustomJsStr = /* js */ `
     bar.appendChild(logoutBtn);
     topbar.appendChild(bar);
 
+
+
   // review: v2.0 · Rellena automáticamente el JSON de PATCH /api/users/me con los datos actuales del usuario activo
+  // [v2.6 · UPDATE] Rellena automáticamente el JSON de PATCH /api/users/me con datos y preferencias persistentes en PostgreSQL
   function prefillUpdateMyProfileBody() {
     const active = getActiveSession();
     if (!active || !active.token) return;
@@ -1190,10 +1228,23 @@ export const swaggerCustomJsStr = /* js */ `
         .then((res) => (res.ok ? res.json() : null))
         .then((profile) => {
           if (!profile) return;
+          const { preferencesUpdatedAt, ...cleanPrefs } =
+            profile.preferences || {};
+
           const payload = {
             name: profile.name || active.name || '',
             ecorreo: profile.ecorreo || active.email || '',
             phone: profile.phone || '',
+            preferences: {
+              showCurl: true,
+              showRequestUrl: true,
+              showServerResponse: true,
+              showResponseBody: true,
+              showResponseHeaders: true,
+              showRequestDuration: true,
+              showResponsesSpec: true,
+              ...cleanPrefs,
+            },
           };
 
           const setter = Object.getOwnPropertyDescriptor(
@@ -1213,6 +1264,7 @@ export const swaggerCustomJsStr = /* js */ `
         .catch(() => {});
     });
   }
+
 
     // review: Observador DOM que aplica Modo Enfoque, mejoras UX, compacta cajas JSON, autocompleta /users/me y renderiza CSV
     const uiObserver = new MutationObserver(() => {
@@ -2313,13 +2365,43 @@ export const swaggerCustomJsStr = /* js */ `
     ].join(';');
     wrap.appendChild(broadcastBtn);
 
+
+
+
+
+
+    // [v2.6 · NEW] Botón emergente exclusivo del ADMIN para cerrar accesos por mantenimiento o registro de usuarios
+    const maintenanceBtn = document.createElement('button');
+    maintenanceBtn.id = 'helpdesk-maintenance-btn';
+    maintenanceBtn.type = 'button';
+    maintenanceBtn.textContent = '🛡️ Control Acceso';
+    maintenanceBtn.style.cssText = [
+      'display:none',
+      'background:#b45309',
+      'color:#ffffff',
+      'border:1px solid #f59e0b',
+      'border-radius:6px',
+      'padding:7px 12px',
+      'font-size:12px',
+      'font-weight:700',
+      'cursor:pointer',
+      'white-space:nowrap',
+    ].join(';');
+    wrap.appendChild(maintenanceBtn);
+
+
+
+
+
     anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
 
     // v2.3 · Inicializa panel visual KPI y modal de comunicados masivos
     const kpiController = mountLiveKpiDashboard(kpiToggleBtn, wrap);
     const broadcastController = mountBroadcastModal(broadcastBtn);
+    // [v2.6 · NEW] Inicializa modal emergente de Control de Acceso / Mantenimiento
+    const accessControlController = mountAccessControlModal(maintenanceBtn);
 
-    // v2.2 & v2.3 · Sincroniza visibilidad de barra, botón KPI y botón Comunicado
+    // v2.2, v2.3 & [v2.6 · UPDATE] Sincroniza visibilidad de barra, KPI, Comunicado y Control de Acceso
     setInterval(() => {
       const active = getActiveSession();
       const canViewKpi = Boolean(
@@ -2327,14 +2409,19 @@ export const swaggerCustomJsStr = /* js */ `
           active &&
           (active.role === 'ADMIN' || active.role === 'AGENTE'),
       );
+      const isAdmin = Boolean(
+        swaggerUxEnabled && active && active.role === 'ADMIN',
+      );
 
       switch (swaggerUxEnabled) {
         case false:
           wrap.style.display = 'none';
           kpiToggleBtn.style.display = 'none';
           broadcastBtn.style.display = 'none';
+          maintenanceBtn.style.display = 'none';
           kpiController.hide();
           broadcastController.hide();
+          accessControlController.hide();
           if (currentSearchQuery) {
             input.value = '';
             currentSearchQuery = '';
@@ -2354,9 +2441,17 @@ export const swaggerCustomJsStr = /* js */ `
               broadcastController.hide();
               break;
           }
+
+          if (isAdmin) {
+            maintenanceBtn.style.display = 'inline-block';
+          } else {
+            maintenanceBtn.style.display = 'none';
+            accessControlController.hide();
+          }
           break;
       }
     }, 1000);
+
 
 
 
@@ -2770,7 +2865,6 @@ export const swaggerCustomJsStr = /* js */ `
       }
 
       overlay.innerHTML = '';
-
 
 
       const box = document.createElement('div');
@@ -3493,6 +3587,201 @@ export const swaggerCustomJsStr = /* js */ `
   }
 
 
+
+
+  
+  // [v2.6 · NEW] Modal emergente para ADMIN (Mantenimiento / Cierre de Registro) + Banner público de estado
+  function mountAccessControlModal(triggerBtn) {
+    let overlay = document.getElementById('helpdesk-access-modal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'helpdesk-access-modal';
+      overlay.style.cssText = [
+        'display:none',
+        'position:fixed',
+        'inset:0',
+        'z-index:10060',
+        'background:rgba(2,6,23,0.78)',
+        'align-items:center',
+        'justify-content:center',
+        'padding:16px',
+        'font-family:system-ui,-apple-system,sans-serif',
+      ].join(';');
+      document.body.appendChild(overlay);
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) overlay.style.display = 'none';
+      });
+    }
+
+    async function refreshPublicMaintenanceBanner() {
+      try {
+        const res = await originalFetch('/api/system/access-control');
+        if (!res.ok) return;
+        const state = await res.json();
+
+        const btn = document.getElementById('helpdesk-maintenance-btn');
+        if (btn) {
+          const anyClosed = Boolean(
+            state.maintenanceMode || state.registrationClosed,
+          );
+          btn.style.background = anyClosed ? '#dc2626' : '#b45309';
+          btn.textContent = anyClosed
+            ? '🔒 Restricción Activa'
+            : '🛡️ Control Acceso';
+        }
+
+        let banner = document.getElementById('helpdesk-maintenance-banner');
+        if (state.maintenanceMode || state.registrationClosed) {
+          if (!banner) {
+            banner = document.createElement('div');
+            banner.id = 'helpdesk-maintenance-banner';
+            banner.className = 'wrapper';
+            banner.style.cssText = [
+              'margin:8px auto',
+              'padding:10px 14px',
+              'background:#450a0a',
+              'color:#fecaca',
+              'border:1px solid #ef4444',
+              'border-left:5px solid #dc2626',
+              'border-radius:8px',
+              'font-size:12px',
+              'font-weight:600',
+            ].join(';');
+            const searchWrap = document.getElementById(
+              'helpdesk-quick-search-wrap',
+            );
+            if (searchWrap && searchWrap.parentElement) {
+              searchWrap.parentElement.insertBefore(banner, searchWrap);
+            }
+          }
+          const tags = [];
+          if (state.maintenanceMode) {
+            tags.push(
+              '⛔ ACCESOS CERRADOS POR MANTENIMIENTO / AUDITORÍA (Solo ADMIN habilitado)',
+            );
+          }
+          if (state.registrationClosed) {
+            tags.push('🚫 REGISTRO DE NUEVOS USUARIOS CERRADO');
+          }
+          banner.style.display = 'block';
+          banner.textContent =
+            tags.join(' · ') +
+            (state.maintenanceMessage ? ' — ' + state.maintenanceMessage : '');
+        } else if (banner) {
+          banner.style.display = 'none';
+        }
+      } catch {}
+    }
+
+    void refreshPublicMaintenanceBanner();
+    setInterval(refreshPublicMaintenanceBanner, 15_000);
+
+    triggerBtn.addEventListener('click', async () => {
+      const active = getActiveSession();
+      if (!active || active.role !== 'ADMIN') return;
+
+      const res = await originalFetch('/api/system/access-control');
+      const current = res.ok
+        ? await res.json()
+        : {
+            maintenanceMode: false,
+            registrationClosed: false,
+            maintenanceMessage: '',
+          };
+
+      overlay.innerHTML = '';
+      const card = document.createElement('div');
+      card.style.cssText = [
+        'width:480px',
+        'max-width:95vw',
+        'background:#0f172a',
+        'color:#f8fafc',
+        'border:1px solid #475569',
+        'border-top:4px solid #f59e0b',
+        'border-radius:12px',
+        'padding:18px 20px',
+        'box-shadow:0 20px 45px rgba(0,0,0,0.65)',
+      ].join(';');
+
+      card.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;border-bottom:1px solid #334155;padding-bottom:8px;">' +
+        '<strong style="font-size:15px;">🛡️ Control de Acceso y Mantenimiento (BD)</strong>' +
+        '<button id="hd-acc-close" type="button" style="background:transparent;color:#94a3b8;border:none;font-size:16px;cursor:pointer;">✖</button>' +
+        '</div>' +
+        '<p style="font-size:12px;color:#cbd5e1;margin-bottom:12px;">Configuración guardada en PostgreSQL. <strong>El rol ADMIN nunca queda restringido</strong> y puede volver a ingresar en cualquier momento para revertir estos bloqueos.</p>' +
+        '<label style="display:flex;align-items:center;gap:8px;background:#1e293b;padding:10px;border-radius:8px;margin-bottom:8px;cursor:pointer;font-size:12px;">' +
+        '<input id="hd-chk-maint" type="checkbox" ' +
+        (current.maintenanceMode ? 'checked' : '') +
+        ' />' +
+        '<span><strong>1. Cerrar accesos por mantenimiento / auditoría</strong><br><small style="color:#94a3b8;">Bloquea login, refresh y sesiones activas de AGENTE y EMPLEADO.</small></span>' +
+        '</label>' +
+        '<label style="display:flex;align-items:center;gap:8px;background:#1e293b;padding:10px;border-radius:8px;margin-bottom:10px;cursor:pointer;font-size:12px;">' +
+        '<input id="hd-chk-reg" type="checkbox" ' +
+        (current.registrationClosed ? 'checked' : '') +
+        ' />' +
+        '<span><strong>2. Cerrar creación de nuevos usuarios</strong><br><small style="color:#94a3b8;">Bloquea el auto-registro público (POST /api/auth/register).</small></span>' +
+        '</label>' +
+        '<div style="margin-bottom:10px;">' +
+        '<div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">Mensaje informativo para usuarios:</div>' +
+        '<textarea id="hd-txt-msg" rows="2" style="width:100%;box-sizing:border-box;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:7px;font-size:12px;"></textarea>' +
+        '</div>' +
+        '<div id="hd-acc-status" style="font-size:11px;min-height:16px;margin-bottom:10px;"></div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
+        '<button id="hd-acc-save" type="button" style="background:#059669;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;">💾 Guardar en Base de Datos</button>' +
+        '</div>';
+
+      overlay.appendChild(card);
+      const txtMsg = card.querySelector('#hd-txt-msg');
+      txtMsg.value = current.maintenanceMessage || '';
+
+      card.querySelector('#hd-acc-close').onclick = () => {
+        overlay.style.display = 'none';
+      };
+
+      card.querySelector('#hd-acc-save').onclick = async () => {
+        const statusEl = card.querySelector('#hd-acc-status');
+        const saveBtn = card.querySelector('#hd-acc-save');
+        saveBtn.disabled = true;
+        saveBtn.textContent = '⏳ Guardando...';
+
+        try {
+          const patchRes = await window.fetch('/api/system/access-control', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              maintenanceMode: card.querySelector('#hd-chk-maint').checked,
+              registrationClosed: card.querySelector('#hd-chk-reg').checked,
+              maintenanceMessage: txtMsg.value.trim(),
+            }),
+          });
+          const data = await patchRes.json();
+          if (patchRes.ok) {
+            statusEl.style.color = '#34d399';
+            statusEl.textContent = '✅ ' + data.message;
+            await refreshPublicMaintenanceBanner();
+          } else {
+            statusEl.style.color = '#f87171';
+            statusEl.textContent =
+              '⚠️ ' + (data.message || 'No se pudo guardar.');
+          }
+        } catch {
+          statusEl.style.color = '#f87171';
+          statusEl.textContent = '⚠️ Error de conexión.';
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = '💾 Guardar en Base de Datos';
+        }
+      };
+
+      overlay.style.display = 'flex';
+    });
+
+    return {
+      hide: () => {
+        overlay.style.display = 'none';
+      },
+    };
+  }
 
 
 

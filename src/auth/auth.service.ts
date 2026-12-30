@@ -4,12 +4,15 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
+import { AppService } from '../app.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { DEFAULT_USER_PREFERENCES } from '../users/users.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
@@ -34,6 +37,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly appService: AppService,
   ) {}
 
   // review: v2.1 · Lee tiempos de inactividad por rol desde .env como fuente única de verdad
@@ -110,7 +114,17 @@ export class AuthService {
     };
   }
 
+  // [v2.6 · UPDATE] Bloquea auto-registro público si el ADMIN cerró altas o activó mantenimiento
   async register(input: RegisterDto) {
+    const flags = await this.appService.getAccessControl();
+    if (flags.registrationClosed || flags.maintenanceMode) {
+      throw new ServiceUnavailableException(
+        flags.maintenanceMode
+          ? flags.maintenanceMessage
+          : 'El registro de nuevos usuarios se encuentra cerrado temporalmente por mantenimiento.',
+      );
+    }
+
     if (Buffer.byteLength(input.password, 'utf8') > 72) {
       throw new BadRequestException(
         'La contraseña no puede superar los 72 bytes.',
@@ -163,6 +177,7 @@ export class AuthService {
     }
   }
 
+  // [v2.6 · UPDATE] Devuelve perfil con preferencias normalizadas, marca temporal y claves nuevas aún no configuradas
   async getProfile(userId: string) {
     const profile = await this.prisma.orm.public.User.select(
       'id',
@@ -171,6 +186,7 @@ export class AuthService {
       'phone',
       'role',
       'isActive',
+      'preferences',
       'lastLoginAt',
       'lastSeenAt',
     )
@@ -180,9 +196,38 @@ export class AuthService {
     if (!profile) {
       throw new UnauthorizedException('Usuario no encontrado.');
     }
-    return profile;
+
+    const storedPrefs =
+      profile.preferences &&
+      typeof profile.preferences === 'object' &&
+      !Array.isArray(profile.preferences)
+        ? (profile.preferences as Record<string, unknown>)
+        : {};
+
+    const defaultKeys = Object.keys(DEFAULT_USER_PREFERENCES);
+    const missingKeys = defaultKeys.filter((k) => !(k in storedPrefs));
+
+    return {
+      ...profile,
+      preferences: {
+        ...DEFAULT_USER_PREFERENCES,
+        ...storedPrefs,
+      },
+      preferencesMeta: {
+        lastUpdatedAt:
+          typeof storedPrefs['preferencesUpdatedAt'] === 'string'
+            ? storedPrefs['preferencesUpdatedAt']
+            : null,
+        pendingNewOptions: missingKeys,
+      },
+    };
   }
 
+   
+      
+
+
+  // [v2.6 · UPDATE] En modo mantenimiento/auditoría, solo el rol ADMIN puede iniciar sesión
   async login(input: LoginDto, userAgent?: string) {
     const ecorreo = input.ecorreo.trim().toLowerCase();
 
@@ -215,6 +260,12 @@ export class AuthService {
       );
     }
 
+    // [v2.6 · NEW] Valida bloqueo de acceso por mantenimiento o auditoría (ADMIN siempre habilitado)
+    const flags = await this.appService.getAccessControl();
+    if (flags.maintenanceMode && user.role !== 'ADMIN') {
+      throw new ServiceUnavailableException(flags.maintenanceMessage);
+    }
+
     // review: Registra marca temporal de último acceso y actividad inicial
     const now = new Date();
     await this.prisma.orm.public.User.where({ id: user.id }).update({
@@ -234,7 +285,7 @@ export class AuthService {
     );
   }
 
-  // review: v2.1 · Renueva tokens aplicando rotación y validando inactividad máxima por rol
+  // [v2.6 · UPDATE] Renueva tokens aplicando rotación, inactividad por rol y bloqueo de mantenimiento
   async refresh(rawRefreshToken: string, userAgent?: string) {
     const tokenHash = hashRefreshToken(rawRefreshToken);
 
@@ -275,6 +326,12 @@ export class AuthService {
 
     if (!user || !user.isActive || user.deletedAt !== null) {
       throw new UnauthorizedException('La cuenta de usuario no está activa.');
+    }
+
+    // [v2.6 · NEW] Impide renovar sesión a AGENTE/EMPLEADO mientras dure el mantenimiento/auditoría
+    const flags = await this.appService.getAccessControl();
+    if (flags.maintenanceMode && user.role !== 'ADMIN') {
+      throw new ServiceUnavailableException(flags.maintenanceMessage);
     }
 
     // review: Validación de inactividad máxima según el rol del usuario
@@ -333,7 +390,6 @@ export class AuthService {
           });
         }
 
-        // review: Limpia lastSeenAt para que el usuario deje de aparecer en la pastilla "Personal en línea" al instante
         await tx.orm.public.User.where({ id: stored.userId }).update({
           lastSeenAt: null,
         });

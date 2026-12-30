@@ -50,6 +50,7 @@ model User {
   tokenVersion    Int                @default(0)
   lastLoginAt     DateTime?
   lastSeenAt      DateTime?
+  preferences     Json?
   deletedAt       DateTime?
   deletedById     String?
   createdTickets  Ticket[]           @relation("TicketCreator")
@@ -202,3 +203,15 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
+// [v2.6 · NEW] Configuración global persistente (modo mantenimiento/auditoría y cierre de registro público)
+model SystemConfig {
+  id                 String   @id
+  maintenanceMode    Boolean  @default(false)
+  registrationClosed Boolean  @default(false)
+  maintenanceMessage String?
+  updatedBy          String?
+  createdAt          DateTime @default(now()) @onCreate(now())
+  updatedAt          temporal.UpdatedAt
+
+  @@map("system_configs")
+}

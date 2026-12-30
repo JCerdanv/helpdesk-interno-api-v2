@@ -17,6 +17,19 @@ import type { CreateInternalUserDto } from './dto/create-internal-user.dto.js';
 import type { UpdateUserRoleDto } from './dto/update-user-role.dto.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
 
+
+// [v2.6 · NEW] Valores base por defecto: garantiza que nuevas opciones en futuras versiones se completen solas
+export const DEFAULT_USER_PREFERENCES = {
+  showCurl: true,
+  showRequestUrl: true,
+  showServerResponse: true,
+  showResponseBody: true,
+  showResponseHeaders: true,
+  showRequestDuration: true,
+  showResponsesSpec: true,
+} as const;
+
+
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
@@ -128,12 +141,16 @@ export class UsersService {
       message: `Rol actualizado a ${dto.role} correctamente.`,
       user: updated,
     };
-  }
+  }      
+    
+  
 
-
-
-    // review: v2.0 · Actualizar datos personales respetando jerarquía (ningún usuario edita pares ni superiores)
-  async updateUser(id: string, dto: UpdateUserDto, actor: AuthenticatedUser) {
+  // [v2.6 · UPDATE] Actualizar datos personales y preferencias persistentes respetando jerarquía
+  async updateUser(
+    id: string,
+    dto: UpdateUserDto & { preferences?: object },
+    actor: AuthenticatedUser,
+  ) {
     const target = await this.prisma.orm.public.User.select(
       'id',
       'name',
@@ -142,6 +159,7 @@ export class UsersService {
       'role',
       'isActive',
       'tokenVersion',
+      'preferences',
       'deletedAt',
     )
       .where({ id })
@@ -175,7 +193,14 @@ export class UsersService {
       );
     }
 
-    // 4. Validar unicidad de correo si se está cambiando
+    // 4. [v2.6 · NEW] Bloquear edición de preferences ajenas
+    if (!isSelf && dto.preferences !== undefined) {
+      throw new ForbiddenException(
+        'Solo puedes modificar tus propias preferencias personales.',
+      );
+    }
+
+    // 5. Validar unicidad de correo si se está cambiando
     let normalizedEmail: string | undefined;
     if (dto.ecorreo !== undefined) {
       normalizedEmail = dto.ecorreo.trim().toLowerCase();
@@ -189,7 +214,7 @@ export class UsersService {
       }
     }
 
-    // 5. Hashear nueva contraseña si fue enviada
+    // 6. Hashear nueva contraseña si fue enviada
     let hashedPassword: string | undefined;
     if (dto.password !== undefined) {
       if (Buffer.byteLength(dto.password, 'utf8') > 72) {
@@ -205,6 +230,24 @@ export class UsersService {
       (dto.role !== undefined && dto.role !== target.role) ||
       (dto.isActive !== undefined && dto.isActive !== target.isActive);
 
+    // [v2.6 · NEW] Fusiona preferencias base + previas + nuevas y registra marca temporal de actualización
+    const currentPrefs =
+      target.preferences &&
+      typeof target.preferences === 'object' &&
+      !Array.isArray(target.preferences)
+        ? (target.preferences as Record<string, unknown>)
+        : {};
+
+    const mergedPreferences =
+      dto.preferences !== undefined
+        ? {
+            ...DEFAULT_USER_PREFERENCES,
+            ...currentPrefs,
+            ...dto.preferences,
+            preferencesUpdatedAt: new Date().toISOString(),
+          }
+        : undefined;
+
     const updated = await this.prisma.orm.public.User.select(
       'id',
       'name',
@@ -212,6 +255,7 @@ export class UsersService {
       'phone',
       'role',
       'isActive',
+      'preferences',
       'updatedAt',
     )
       .where({ id })
@@ -220,6 +264,9 @@ export class UsersService {
         ...(normalizedEmail !== undefined ? { ecorreo: normalizedEmail } : {}),
         ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
         ...(hashedPassword !== undefined ? { password: hashedPassword } : {}),
+        ...(mergedPreferences !== undefined
+          ? { preferences: mergedPreferences as never }
+          : {}),
         ...(canEditRoleOrStatus && dto.role !== undefined ? { role: dto.role } : {}),
         ...(canEditRoleOrStatus && dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(roleOrStatusChanged || hashedPassword !== undefined
@@ -232,9 +279,7 @@ export class UsersService {
       user: updated,
     };
   }
-
-
-
+  
 
 
   // review: v2.0 · Lista personal actualmente en línea (actividad en los últimos N minutos)
