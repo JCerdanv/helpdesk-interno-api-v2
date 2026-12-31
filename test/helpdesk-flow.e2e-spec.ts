@@ -40,7 +40,13 @@ function signTestJwt(user: {
   return `${header}.${payload}.${signature}`;
 }
 
-describe('Help Desk API — Flujo Completo E2E (US-10 a US-21)', () => {
+
+// [v2.6.2 · UPDATE] Omite pruebas de integración con BD real en CI cuando no existe instancia PostgreSQL sembrada
+const skipDbFlowInCi =
+  process.env['CI'] === 'true' && process.env['RUN_DB_E2E'] !== 'true';
+// describe('Help Desk API — Flujo Completo E2E (US-10 a US-21)', () => {
+describe.skipIf(skipDbFlowInCi)('Help Desk API — Flujo Completo E2E (US-10 a US-21)', () => {
+
   let app: INestApplication;
   let adminToken: string;
   let agenteSofiaId: string;
