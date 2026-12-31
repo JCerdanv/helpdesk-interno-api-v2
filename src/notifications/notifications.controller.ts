@@ -1,5 +1,6 @@
 // src/notifications/notifications.controller.ts
 
+// [v2.6.2 · UPDATE] Eliminados UseGuards, JwtAuthGuard y RolesGuard redundantes (ya registrados globalmente en AppModule)
 import {
   Body,
   Controller,
@@ -9,7 +10,6 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -21,8 +21,6 @@ import { IsBooleanString, IsOptional } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
-import { RolesGuard } from '../common/guards/roles.guard.js';
 import {
   BroadcastNotificationDto,
   CloseBroadcastDto,
@@ -30,6 +28,7 @@ import {
 } from './dto/broadcast-notification.dto.js';
 import { SendNotificationDto } from './dto/send-notification.dto.js';
 import { NotificationsService } from './notifications.service.js';
+
 
 class ListNotificationsQueryDto {
   @IsOptional()
@@ -41,9 +40,10 @@ class ListNotificationsQueryDto {
 
 @ApiTags('Notificaciones')
 @ApiBearerAuth('bearer')
-@UseGuards(JwtAuthGuard, RolesGuard)
+// [v2.6.2 · UPDATE] Guardias JWT y Roles heredados del registro global APP_GUARD
 @Controller('notifications')
 export class NotificationsController {
+
   constructor(private readonly notificationsService: NotificationsService) {}
 
   // [BLOQUE 1] Envío individual de aviso directo a un usuario específico

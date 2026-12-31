@@ -54,7 +54,7 @@ export class AuthService {
         7,
       ),
       idleTimeoutByRoleMinutes: {
-        ADMIN: parseMinutes(process.env['IDLE_TIMEOUT_ADMIN_MINUTES'], 5),
+        ADMIN: parseMinutes(process.env['IDLE_TIMEOUT_ADMIN_MINUTES'], 7),
         AGENTE: parseMinutes(process.env['IDLE_TIMEOUT_AGENTE_MINUTES'], 15),
         EMPLEADO: parseMinutes(process.env['IDLE_TIMEOUT_EMPLEADO_MINUTES'], 10),
       },

@@ -7,7 +7,6 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CategoriesModule } from './categories/categories.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
@@ -64,7 +63,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
   ],
   controllers: [AppController],
   providers: [
-    AppService,
     // review: v2.1 · Guardia global contra abuso de peticiones (HTTP 429 Too Many Requests)
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     // review: Protección JWT y de Roles aplicada de forma uniforme en toda la API
@@ -72,8 +70,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_INTERCEPTOR, useClass: LastSeenInterceptor },
   ],
-  // [v2.6 · NEW] Exporta AppService para compartir la caché de 10s con AuthModule
-  exports: [AppService],
 })
 export class AppModule {}
+
 

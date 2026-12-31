@@ -132,7 +132,9 @@ export const swaggerCustomJsStr = /* js */ `
         '.custom-live-wrapper > .custom-order-headers { order: 3 !important; }',
         '.custom-live-wrapper > .custom-order-curl { order: 4 !important; }',
         '.custom-live-wrapper > .custom-order-other { order: 5 !important; }',
-        '.swagger-ui textarea.body-param__text, .swagger-ui .body-param textarea { min-height: 92px !important; }',
+        '.swagger-ui textarea.body-param__text, .swagger-ui .body-param textarea { min-height: 92px !important; }',        
+        '.swagger-ui .btn.execute.execute-clicked { background-color: #10b981 !important; border-color: #059669 !important; color: #ffffff !important; box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35) !important; transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease; }',
+        '.swagger-ui .btn.execute.execute-clicked:hover { background-color: #059669 !important; }',
       ].join('\\n');
       document.head.appendChild(style);
     }
@@ -554,7 +556,7 @@ export const swaggerCustomJsStr = /* js */ `
   // Intercepta fetch para capturar access_token en /auth/login e inyectar el Bearer activo
   // review: v2.1 · Política de inactividad por rol leída desde GET /api/auth/session-policy (fuente única en .env)
   let sessionPolicyCache = {
-    ADMIN: 5,
+    ADMIN: 7,
     AGENTE: 15,
     EMPLEADO: 10,
   };
@@ -702,81 +704,48 @@ export const swaggerCustomJsStr = /* js */ `
   }
 
 
-  // v2.3 · Aplica reglas CSS dinámicas según la configuración granular de .env y PATCH /api/swagger-ux/sections
-  const USER_SECTIONS_KEY = 'helpdesk_swagger_sections_v1';
-
-  function getUserSectionsPref(userId) {
-    if (!userId) return null;
-    try {
-      const all = JSON.parse(localStorage.getItem(USER_SECTIONS_KEY) || '{}');
-      return all[userId] || null;
-    } catch {
-      return null;
-    }
-  }
-
-  function saveUserSectionsPref(userId, cfg) {
-    if (!userId || !cfg) return;
-    try {
-      const all = JSON.parse(localStorage.getItem(USER_SECTIONS_KEY) || '{}');
-      all[userId] = cfg;
-      localStorage.setItem(USER_SECTIONS_KEY, JSON.stringify(all));
-    } catch {}
-  }
-
   
   // v2.4 · Aplica visibilidad granular priorizando la preferencia guardada del usuario logueado sobre .env
-  // [v2.6 · UPDATE] Aplica visibilidad granular sincronizando con PostgreSQL (GET /api/auth/profile -> preferences)
+  // [2.6.1 · UPDATE] Aplica visibilidad UX personalizada exclusivamente para usuarios logueados desde PostgreSQL (users.preferences)
   async function syncSwaggerSectionsVisibility() {
     try {
       const active = getActiveSession();
-      let cfg = active ? getUserSectionsPref(active.userId) : null;
-
-      if (active && active.token) {
-        try {
-          const profileRes = await originalFetch('/api/auth/profile', {
-            headers: { Authorization: 'Bearer ' + active.token },
-          });
-          if (profileRes.ok) {
-            const profile = await profileRes.json();
-            if (profile && profile.preferences && typeof profile.preferences === 'object') {
-              cfg = { ...(cfg || {}), ...profile.preferences };
-              saveUserSectionsPref(active.userId, cfg);
-            }
-          }
-        } catch {}
-      }
-
-      if (!cfg) {
-        const res = await originalFetch('/api/swagger-ux/sections');
-        if (!res.ok) return;
-        cfg = await res.json();
-      }
-
       let styleEl = document.getElementById('swagger-sections-visibility');
+
+      // [2.6.1 · NEW] Sin sesión activa no se ocultan secciones ni se consulta endpoint público obsoleto
+      if (!active || !active.token) {
+        if (styleEl) styleEl.textContent = '';
+        return;
+      }
+
+      const res = await originalFetch('/api/swagger-ux/sections', {
+        headers: { Authorization: 'Bearer ' + active.token },
+      });
+      if (!res.ok) return;
+
+      const cfg = await res.json();
+      if (!cfg) return;
+
       if (!styleEl) {
         styleEl = document.createElement('style');
         styleEl.id = 'swagger-sections-visibility';
         document.head.appendChild(styleEl);
       }
 
-
       const rules = [];
+      // '.swagger-ui .responses-inner > div:has(.request-url), .swagger-ui .request-url, .swagger-ui h4:has(+ .request-url), .swagger-ui .responses-wrapper .request-url { display: none !important; }',
+      
       if (cfg.showCurl === false) {
         rules.push(
-          '.swagger-ui .responses-wrapper .curl-command, .swagger-ui .responses-wrapper h4:has(+ .curl-command) { display: none !important; }',
+          '.swagger-ui .custom-order-curl, .swagger-ui .responses-inner > div:not(.custom-order-server):has(textarea.curl), .swagger-ui h4:has(+ .curl-command textarea.curl) { display: none !important; }',
         );
       }
+
       if (cfg.showRequestUrl === false) {
         rules.push(
-          '.swagger-ui .responses-wrapper .request-url, .swagger-ui .responses-wrapper h4:has(+ .request-url) { display: none !important; }',
+          '.swagger-ui .request-url, .swagger-ui h4:has(+ .request-url) { display: none !important; }',
         );
       }
-
-
-
-      // [v2.5] Si showServerResponse es false, oculta solo la cabecera "Server response" y la columna Code/Details,
-      // permitiendo que showResponseBody, showResponseHeaders y showRequestDuration sigan operando de forma independiente
       if (cfg.showServerResponse === false) {
         const hasAnyInnerDetail =
           cfg.showResponseBody !== false ||
@@ -793,15 +762,11 @@ export const swaggerCustomJsStr = /* js */ `
           );
         }
       }
-
       if (cfg.showResponseBody === false) {
         rules.push(
           '.swagger-ui table.live-responses-table td.response-col_description > div:has(.highlight-code), .swagger-ui table.live-responses-table td.response-col_description > h5:first-of-type { display: none !important; }',
         );
       }
-
-      // [v2.5] Oculta tanto el bloque extraído (.custom-headers-block / .custom-duration-block)
-      // como los contenedores <div> nativos de Swagger UI v5 dentro de td.response-col_description
       if (cfg.showResponseHeaders === false) {
         rules.push(
           '.swagger-ui .custom-headers-block, .swagger-ui table.live-responses-table td.response-col_description > div:nth-of-type(2):has(h5) { display: none !important; }',
@@ -812,8 +777,6 @@ export const swaggerCustomJsStr = /* js */ `
           '.swagger-ui .custom-duration-block, .swagger-ui table.live-responses-table td.response-col_description > div:nth-of-type(3):has(h5) { display: none !important; }',
         );
       }
-
-
       if (cfg.showResponsesSpec === false) {
         rules.push(
           '.swagger-ui table.responses-table:not(.live-responses-table) { display: none !important; }',
@@ -993,38 +956,17 @@ export const swaggerCustomJsStr = /* js */ `
 
     
     // review: v2.1, v2.3 & v2.4 · Sincroniza al instante y guarda preferencia por usuario
-    // [v2.6 · NEW] Sincroniza preferencias visuales al instante cuando el usuario guarda PATCH /api/users/me
+    // [v2.6.1 · UPDATE] Sincroniza preferencias visuales desde PostgreSQL al guardar PATCH /api/users/me
     if (
       url.includes('/users/me') &&
       (init.method || 'GET').toUpperCase() === 'PATCH' &&
       response.ok
     ) {
-      try {
-        const cloned = response.clone();
-        const data = await cloned.json();
-        const currentUser = getActiveSession();
-        if (currentUser && data?.user?.preferences) {
-          saveUserSectionsPref(currentUser.userId, data.user.preferences);
-          void syncSwaggerSectionsVisibility();
-        }
-      } catch {}
+      void syncSwaggerSectionsVisibility();
     }
 
-    // review: v2.1, v2.3 & v2.4 · Sincroniza al instante y guarda preferencia por usuario
+    // [v2.6.1 · UPDATE] Sincroniza al instante desde PostgreSQL tras PATCH /api/swagger-ux o /swagger-ux/sections
     if (url.includes('/swagger-ux') && response.ok) {
-      if (
-        url.includes('/swagger-ux/sections') &&
-        (init.method || 'GET').toUpperCase() === 'PATCH'
-      ) {
-        try {
-          const cloned = response.clone();
-          const data = await cloned.json();
-          const currentUser = getActiveSession();
-          if (currentUser && data?.sections) {
-            saveUserSectionsPref(currentUser.userId, data.sections);
-          }
-        } catch {}
-      }
       void syncSwaggerUxFlag();
       void syncSwaggerSectionsVisibility();
     }
@@ -1036,7 +978,7 @@ export const swaggerCustomJsStr = /* js */ `
 
 
   // v2.2 · Minimiza (colapsa) todos los endpoints abiertos en Swagger al cerrar sesión o expirar por inactividad
-// src/config/swagger-custom.ts
+  // src/config/swagger-custom.ts
 
   // [v2.5] Bandera que evita que el listener automático de clic reescriba el buscador mientras cerramos el Modo Enfoque
   let isResettingFocus = false;
@@ -1436,19 +1378,62 @@ export const swaggerCustomJsStr = /* js */ `
     const summaryText = document.createElement('div');
     summaryText.style.cssText = 'margin-top:4px;color:#e2e8f0;';
 
+
+
     const deltaText = document.createElement('div');
     deltaText.style.cssText =
       'margin-top:4px;font-size:11px;color:#fbbf24;font-weight:600;';
 
+    // [2.6.1 · NEW] Bandeja de notificaciones/mensajes recibidos por el ADMIN
+    const adminNotifBox = document.createElement('div');
+    adminNotifBox.style.cssText = 'margin-top:6px;';
+
     pill.appendChild(header);
     pill.appendChild(summaryText);
     pill.appendChild(deltaText);
+    pill.appendChild(adminNotifBox);
     document.body.appendChild(pill);
+
+
 
     // review: v2.0 · Activa el arrastre libre para la pastilla ejecutiva del ADMIN y guarda su posición
     makeElementDraggable(pill, 'helpdesk_exec_pill_pos');    
 
     let previousOnlineMap = null;
+
+
+
+    // [2.6.1 · NEW] Control de minimizado y expansión automática de la pastilla ejecutiva (ADMIN)
+    let isExecMinimized = false;
+    let lastAdminNotifSignature = '';
+
+    const toggleExecBtn = document.createElement('button');
+    toggleExecBtn.type = 'button';
+    toggleExecBtn.textContent = '➖';
+    toggleExecBtn.title = 'Minimizar ventana';
+    toggleExecBtn.style.cssText =
+      'background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;cursor:pointer;';
+
+    function setExecMinimized(minimized) {
+      isExecMinimized = minimized;
+      summaryText.style.display = minimized ? 'none' : 'block';
+      deltaText.style.display = minimized ? 'none' : 'block';
+      adminNotifBox.style.display = minimized ? 'none' : 'block';
+      toggleExecBtn.textContent = minimized ? '➕' : '➖';
+      toggleExecBtn.title = minimized
+        ? 'Ampliar al tamaño predeterminado'
+        : 'Minimizar ventana';
+    }
+
+
+    toggleExecBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setExecMinimized(!isExecMinimized);
+    });
+
+
+
+
 
     async function refreshOnlinePresence() {
       const active = getActiveSession();
@@ -1475,12 +1460,25 @@ export const swaggerCustomJsStr = /* js */ `
           second: '2-digit',
         });
 
-        header.innerHTML =
-          '<span>🟢 Personal en línea: ' +
-          data.totalOnline +
-          '</span><span style="color:#94a3b8;font-weight:400;">' +
-          timeStr +
-          '</span>';
+
+
+        // [2.6.1 · UPDATE] Encabezado con botón Minimizar (➖) / Ampliar (➕)
+        header.innerHTML = '';
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = '🟢 Personal en línea: ' + data.totalOnline;
+
+        const rightGroup = document.createElement('span');
+        rightGroup.style.cssText = 'display:flex;align-items:center;gap:6px;';
+
+        const timeSpan = document.createElement('span');
+        timeSpan.style.cssText = 'color:#94a3b8;font-weight:400;';
+        timeSpan.textContent = timeStr;
+
+        rightGroup.appendChild(timeSpan);
+        rightGroup.appendChild(toggleExecBtn);
+        header.appendChild(titleSpan);
+        header.appendChild(rightGroup);
+
 
 
 
@@ -1617,10 +1615,15 @@ export const swaggerCustomJsStr = /* js */ `
             if (!currentMap.has(id)) left.push('- ' + label);
           });
 
+
           const changes = [...joined, ...left];
           if (changes.length > 0) {
+            // [2.6.1 · NEW] Expande automáticamente la ventana al detectar ingreso o salida de personal
+            if (isExecMinimized) setExecMinimized(false);
             pill.style.borderLeftColor = '#f59e0b';
             deltaText.innerText = 'Cambio último min: ' + changes.join(' | ');
+          
+
           } else {
             pill.style.borderLeftColor = '#10b981';
             deltaText.innerText = 'Sin cambios en el último minuto';
@@ -1630,6 +1633,109 @@ export const swaggerCustomJsStr = /* js */ `
         }
 
         previousOnlineMap = currentMap;
+
+
+
+
+        // [2.6.1 · NEW] Consulta notificaciones/mensajes dirigidos al ADMIN y auto-expande si estaba minimizada
+        const notifRes = await originalFetch('/api/notifications?onlyUnread=true', {
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (notifRes.ok) {
+          const unreadAdminNotifs = await notifRes.json();
+          const list = Array.isArray(unreadAdminNotifs) ? unreadAdminNotifs : [];
+
+          const currentSig = list
+            .map((n) => n.id)
+            .sort()
+            .join(',');
+
+          const hasNewAdminMsg =
+            lastAdminNotifSignature !== '' &&
+            currentSig !== lastAdminNotifSignature &&
+            list.length > 0;
+
+          lastAdminNotifSignature = currentSig;
+
+          if (hasNewAdminMsg) {
+            if (isExecMinimized) setExecMinimized(false);
+            pill.style.borderLeftColor = '#ef4444';
+          }
+
+          adminNotifBox.innerHTML = '';
+          if (list.length > 0) {
+            const nHead = document.createElement('div');
+            nHead.style.cssText =
+              'display:flex;justify-content:space-between;align-items:center;padding-top:6px;border-top:1px solid #334155;font-size:11px;color:#fbbf24;font-weight:700;';
+            nHead.innerHTML = '<span>🔔 Mensajes / Alertas (' + list.length + ')</span>';
+
+            const readAllAdminBtn = document.createElement('button');
+            readAllAdminBtn.type = 'button';
+            readAllAdminBtn.textContent = 'Marcar leídas';
+            readAllAdminBtn.style.cssText =
+              'background:#334155;color:#f8fafc;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;';
+            readAllAdminBtn.addEventListener('click', async (ev) => {
+              ev.stopPropagation();
+              await originalFetch('/api/notifications/read-all', {
+                method: 'PATCH',
+                headers: { Authorization: 'Bearer ' + active.token },
+              });
+              void refreshOnlinePresence();
+            });
+            nHead.appendChild(readAllAdminBtn);
+            adminNotifBox.appendChild(nHead);
+
+            list.slice(0, 3).forEach((n) => {
+              const item = document.createElement('div');
+              item.style.cssText =
+                'background:#172554;border-left:3px solid #f59e0b;padding:6px 8px;border-radius:5px;margin-top:5px;font-size:11px;';
+
+              const topRow = document.createElement('div');
+              topRow.style.cssText =
+                'display:flex;justify-content:space-between;align-items:flex-start;gap:6px;';
+
+              const nTitle = document.createElement('div');
+              nTitle.style.cssText = 'font-weight:700;color:#fde68a;';
+              nTitle.textContent = n.title;
+
+              const ackBtn = document.createElement('button');
+              ackBtn.type = 'button';
+              ackBtn.textContent = '✅ Enterado';
+              ackBtn.style.cssText =
+                'flex-shrink:0;background:#059669;color:#ffffff;border:none;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;cursor:pointer;';
+              ackBtn.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
+                ackBtn.disabled = true;
+                ackBtn.textContent = '⏳...';
+                await originalFetch(
+                  '/api/notifications/' + encodeURIComponent(n.id) + '/read',
+                  {
+                    method: 'PATCH',
+                    headers: { Authorization: 'Bearer ' + active.token },
+                  },
+                );
+                void refreshOnlinePresence();
+              });
+
+              topRow.appendChild(nTitle);
+              topRow.appendChild(ackBtn);
+
+              const nMsg = document.createElement('div');
+              nMsg.style.cssText = 'color:#dbeafe;margin-top:3px;';
+              nMsg.textContent = n.message;
+
+              item.appendChild(topRow);
+              item.appendChild(nMsg);
+              adminNotifBox.appendChild(item);
+            });
+          }
+        }
+
+
+
+
+
+
       } catch {}
     }
 
@@ -1731,7 +1837,7 @@ export const swaggerCustomJsStr = /* js */ `
 
 
 
-
+  
   // review: v2.0 · Pastilla operativa para AGENTE y EMPLEADO: lista pendientes urgentes con botón de copiado rápido y alertas en vivo
   function mountOperationalAlertsPill() {
     if (document.getElementById('helpdesk-ops-pill')) return;
@@ -1763,6 +1869,10 @@ export const swaggerCustomJsStr = /* js */ `
 
     document.body.appendChild(pill);
     makeElementDraggable(pill, 'helpdesk_ops_pill_pos');
+
+    // [2.6.1 · NEW] Estado de minimizado y firma de notificaciones para auto-expansión (AGENTE / EMPLEADO)
+    let isOpsMinimized = false;
+    let lastNotifIdsSignature = '';
 
     const PRIORITY_RANK = { URGENTE: 1, ALTA: 2, MEDIA: 3, BAJA: 4 };
     const PRIORITY_BADGE = {
@@ -1802,41 +1912,23 @@ export const swaggerCustomJsStr = /* js */ `
       }, 1600);
     }
 
- async function refreshOperationalPanel() {
-   const active = getActiveSession();
-   switch (true) {
-     case !swaggerUxEnabled || !active || active.role === 'ADMIN':
-       pill.style.display = 'none';
-       return;
-     default:
-       break;
-   }
+    async function refreshOperationalPanel() {
+      const active = getActiveSession();
+      switch (true) {
+        case !swaggerUxEnabled || !active || active.role === 'ADMIN':
+          pill.style.display = 'none';
+          isOpsMinimized = false;
+          lastNotifIdsSignature = '';
+          return;
+        default:
+          break;
+      }
 
       try {
         const tasksUrl =
           active.role === 'AGENTE'
             ? '/api/tasks?assigneeId=' + encodeURIComponent(active.userId) + '&limit=50'
             : '/api/tasks?limit=50';
-
-          // Antes (Promise.all): Si tenías 3 navegadores abiertos, al mismo instante podían dispararse 
-          // hasta 6 consultas paralelas contra el pooler de Supabase (port 6543), 
-          // agotando las conexiones disponibles.
-          
-/*        const [tasksRes, notifRes] = await Promise.all([
-          originalFetch(tasksUrl, {
-            headers: { Authorization: 'Bearer ' + active.token },
-          }),
-          originalFetch('/api/notifications?onlyUnread=true', {
-            headers: { Authorization: 'Bearer ' + active.token },
-          }),
-        ]);
-
-        if (!tasksRes.ok || !notifRes.ok) return;
-*/
-        // Ahora (secuencial): Cada navegador pide primero /api/tasks, 
-        // libera esa conexión en milisegundos y recién después 
-        // pide /api/notifications?onlyUnread=true, reduciendo a la mitad 
-        // la presión concurrente sobre PostgreSQL.
 
         const tasksRes = await originalFetch(tasksUrl, {
           headers: { Authorization: 'Bearer ' + active.token },
@@ -1848,10 +1940,27 @@ export const swaggerCustomJsStr = /* js */ `
         });
         if (!notifRes.ok) return;
 
-
         const tasksPayload = await tasksRes.json();
         const unreadNotifs = await notifRes.json();
         const allTasks = Array.isArray(tasksPayload.data) ? tasksPayload.data : [];
+
+        // [2.6.1 · NEW] Detecta llegada de nuevos mensajes/comunicados y expande la ventana si estaba minimizada
+        const currentNotifSignature = (Array.isArray(unreadNotifs) ? unreadNotifs : [])
+          .map((n) => n.id)
+          .sort()
+          .join(',');
+
+        const hasNewIncomingMessage =
+          lastNotifIdsSignature !== '' &&
+          currentNotifSignature !== lastNotifIdsSignature &&
+          Array.isArray(unreadNotifs) &&
+          unreadNotifs.length > 0;
+
+        lastNotifIdsSignature = currentNotifSignature;
+
+        if (hasNewIncomingMessage && isOpsMinimized) {
+          isOpsMinimized = false;
+        }
 
         // review: Filtra tickets pendientes (ABIERTO o EN_PROCESO) y ordena URGENTE primero
         const pendingTasks = allTasks
@@ -1868,19 +1977,56 @@ export const swaggerCustomJsStr = /* js */ `
 
         pill.innerHTML = '';
 
-        // Encabezado
+        // [2.6.1 · UPDATE] Encabezado con botón Minimizar (➖) / Ampliar (➕)
         const header = document.createElement('div');
         header.style.cssText =
-          'display:flex;align-items:center;justify-content:space-between;font-weight:700;color:#38bdf8;margin-bottom:6px;';
-        header.innerHTML =
-          '<span>' +
-          (active.role === 'AGENTE'
+          'display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;color:#38bdf8;margin-bottom:' +
+          (isOpsMinimized ? '0' : '6px') +
+          ';';
+
+        const leftTitle = document.createElement('span');
+        leftTitle.textContent =
+          active.role === 'AGENTE'
             ? '🛠️ Bandeja Operativa (' + pendingTasks.length + ' pendientes)'
-            : '📋 Mis Tickets Activos (' + pendingTasks.length + ')') +
-          '</span><span style="color:#fbbf24;">🔔 ' +
-          unreadNotifs.length +
-          ' nuevas</span>';
+            : '📋 Mis Tickets Activos (' + pendingTasks.length + ')';
+
+        const rightControls = document.createElement('span');
+        rightControls.style.cssText = 'display:flex;align-items:center;gap:6px;';
+
+        const unreadBadge = document.createElement('span');
+        unreadBadge.style.color = '#fbbf24';
+        unreadBadge.textContent = '🔔 ' + unreadNotifs.length + ' nuevas';
+
+        const toggleOpsBtn = document.createElement('button');
+        toggleOpsBtn.type = 'button';
+        toggleOpsBtn.textContent = isOpsMinimized ? '➕' : '➖';
+        toggleOpsBtn.title = isOpsMinimized
+          ? 'Ampliar al tamaño predeterminado'
+          : 'Minimizar ventana';
+        toggleOpsBtn.style.cssText =
+          'background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;cursor:pointer;';
+
+        rightControls.appendChild(unreadBadge);
+        rightControls.appendChild(toggleOpsBtn);
+        header.appendChild(leftTitle);
+        header.appendChild(rightControls);
         pill.appendChild(header);
+
+        // [2.6.1 · NEW] Contenedor plegable para minimizar/ampliar al tamaño predeterminado
+        const bodyContainer = document.createElement('div');
+        bodyContainer.style.display = isOpsMinimized ? 'none' : 'block';
+        pill.appendChild(bodyContainer);
+
+        toggleOpsBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          isOpsMinimized = !isOpsMinimized;
+          bodyContainer.style.display = isOpsMinimized ? 'none' : 'block';
+          header.style.marginBottom = isOpsMinimized ? '0' : '6px';
+          toggleOpsBtn.textContent = isOpsMinimized ? '➕' : '➖';
+          toggleOpsBtn.title = isOpsMinimized
+            ? 'Ampliar al tamaño predeterminado'
+            : 'Minimizar ventana';
+        });
 
         // Lista de pendientes (hasta 5 más urgentes)
         if (pendingTasks.length > 0) {
@@ -1888,7 +2034,7 @@ export const swaggerCustomJsStr = /* js */ `
           listTitle.style.cssText =
             'font-size:11px;color:#94a3b8;margin-bottom:4px;font-weight:600;';
           listTitle.innerText = 'Prioritarios (clic en código para copiar UUID):';
-          pill.appendChild(listTitle);
+          bodyContainer.appendChild(listTitle);
 
           pendingTasks.slice(0, 5).forEach((t) => {
             const row = document.createElement('div');
@@ -1896,7 +2042,8 @@ export const swaggerCustomJsStr = /* js */ `
               'display:flex;align-items:center;justify-content:space-between;gap:6px;background:#1e293b;padding:5px 8px;border-radius:6px;margin-bottom:4px;';
 
             const left = document.createElement('div');
-            left.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            left.style.cssText =
+              'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
             const badgeColor = PRIORITY_BADGE[t.priority] || '#475569';
             left.innerHTML =
               '<span style="background:' +
@@ -1919,14 +2066,18 @@ export const swaggerCustomJsStr = /* js */ `
 
             row.appendChild(left);
             row.appendChild(copyBtn);
-            pill.appendChild(row);
+            bodyContainer.appendChild(row);
           });
         } else {
           const empty = document.createElement('div');
           empty.style.cssText = 'color:#94a3b8;font-size:11px;margin-bottom:6px;';
           empty.innerText = 'Sin tickets urgentes o en proceso pendientes.';
-          pill.appendChild(empty);
+          bodyContainer.appendChild(empty);
         }
+
+                    
+
+
 
         // Alertas o recordatorios sin leer (últimas 3)
         if (Array.isArray(unreadNotifs) && unreadNotifs.length > 0) {
@@ -1948,10 +2099,7 @@ export const swaggerCustomJsStr = /* js */ `
             refreshOperationalPanel();
           });
           notifHeader.appendChild(markAllBtn);
-          pill.appendChild(notifHeader);
-
-
-
+          bodyContainer.appendChild(notifHeader);
 
           // [BLOQUE UI-A] Renderiza cada notificación pendiente con botón "✅ Enterado" (blindado contra XSS)
           unreadNotifs.slice(0, 3).forEach((n) => {
@@ -1995,10 +2143,8 @@ export const swaggerCustomJsStr = /* js */ `
 
             item.appendChild(topRow);
             item.appendChild(nMsg);
-            pill.appendChild(item);
+            bodyContainer.appendChild(item);
           });
-
-
         }
       } catch {}
     }
@@ -2017,7 +2163,16 @@ export const swaggerCustomJsStr = /* js */ `
           break;
       }
     }, 1500);
-  }  
+  }
+
+
+
+
+
+
+
+
+
 
   // review: v2.0 · Selector visual de Agentes en PATCH /api/tasks/{id}/assign para el ADMIN
   let cachedAgentsList = null;
@@ -3782,6 +3937,53 @@ export const swaggerCustomJsStr = /* js */ `
       },
     };
   }
+
+
+
+
+
+
+
+  // [v2.6.1 · UX] Cambia el botón Execute a verde ("✓ Ejecutado") hasta que se edite un campo o se pulse Clear
+  function resetExecuteButton(opblock) {
+    const executeBtn = opblock?.querySelector('.btn.execute.execute-clicked');
+    if (!executeBtn) return;
+    executeBtn.classList.remove('execute-clicked');
+    executeBtn.textContent = executeBtn.dataset.originalLabel || 'Execute';
+  }
+
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    const executeBtn = target.closest('.swagger-ui .btn.execute');
+    if (executeBtn) {
+      if (!executeBtn.dataset.originalLabel) {
+        executeBtn.dataset.originalLabel =
+          executeBtn.textContent?.trim() || 'Execute';
+      }
+      executeBtn.classList.add('execute-clicked');
+      executeBtn.textContent = '✓ Ejecutado';
+      return;
+    }
+
+    const clearBtn = target.closest('.swagger-ui .btn-clear');
+    if (clearBtn) {
+      resetExecuteButton(clearBtn.closest('.opblock'));
+    }
+  });
+
+  document.addEventListener('input', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const opblock = target?.closest('.swagger-ui .opblock');
+    if (opblock) resetExecuteButton(opblock);
+  });
+
+  document.addEventListener('change', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const opblock = target?.closest('.swagger-ui .opblock');
+    if (opblock) resetExecuteButton(opblock);
+  });
 
 
 

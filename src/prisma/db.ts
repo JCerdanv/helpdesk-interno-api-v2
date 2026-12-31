@@ -11,8 +11,10 @@ try {
 
 export const contract = contractFromJson<Contract>(contractJson);
 
-const databaseUrl = process.env['DATABASE_URL']!;
+// [v2.6.2 · UPDATE] Fallback seguro a string vacío para evitar TypeError al importar en entornos CI sin .env
+const databaseUrl = process.env['DATABASE_URL'] ?? '';
 const isSupabase = databaseUrl.includes('supabase.com');
+
 
 export const db = postgres({
   contract,

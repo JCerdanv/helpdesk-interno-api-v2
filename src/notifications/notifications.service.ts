@@ -11,6 +11,9 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import { PrismaService } from '../prisma/prisma.service.js';
+// [v2.6.2 · NEW] Generador de identificador temporal para inserción atómica con autoincrement()
+import { randomUUID } from 'node:crypto';
+
 
 export type NotificationEventType =
   | 'TICKET_CREATED'
@@ -269,17 +272,12 @@ export class NotificationsService {
 
     let broadcastTicket: { id: string; code: string } | null = null;
 
+    
+    // [v2.6.2 · UPDATE] Usa autoincrement() atómico de PostgreSQL en lugar de SELECT MAX + 1 para evitar colisiones
     if (internalCat) {
       broadcastTicket = await this.prisma.client.transaction(async (tx) => {
-        const lastTicket = await tx.orm.public.Ticket.select('ticketNumber')
-          .orderBy((f) => f.ticketNumber.desc())
-          .first();
-        const nextNum = (lastTicket?.ticketNumber ?? 0) + 1;
-        const generatedCode = `TCK-${String(nextNum).padStart(4, '0')}`;
-
-        const created = await tx.orm.public.Ticket.select('id', 'code').create({
-          ticketNumber: nextNum,
-          code: generatedCode,
+        const inserted = await tx.orm.public.Ticket.select('id', 'ticketNumber').create({
+          code: `TMP-${randomUUID().slice(0, 8)}`,
           title: `[COMUNICADO · ${target}] ${dto.title}`,
           description: `${dto.message}\n\n---\nEmitido por: ${sender.name} (${sender.role}) · Destinatarios: ${filteredRecipients.length} · Plazo límite: ${deadlineLabel}`,
           status: 'EN_PROCESO',
@@ -289,6 +287,18 @@ export class NotificationsService {
           assigneeId: sender.id,
           categoryId: internalCat.id,
         });
+
+        const generatedCode = `TCK-${String(inserted.ticketNumber).padStart(4, '0')}`;
+
+        const created = await tx.orm.public.Ticket.select('id', 'code')
+          .where({ id: inserted.id })
+          .update({ code: generatedCode });
+
+        if (!created) {
+          throw new NotFoundException(
+            'No se pudo asignar el código correlativo al ticket antecedente.',
+          );
+        }
 
         await tx.orm.public.TicketHistory.create({
           ticketId: created.id,
@@ -308,6 +318,8 @@ export class NotificationsService {
         return created;
       });
     }
+
+
 
     const formattedTitle = `📢 [${sender.role} · ${sender.name}] ${dto.title}`;
 

@@ -102,20 +102,17 @@ export class JwtAuthGuard implements CanActivate {
       }
     }
 
-    // review: Actualiza lastSeenAt en segundo plano para monitoreo de personal en línea sin frenar la petición
-    void this.prisma.orm.public.User.where({ id: dbUser.id })
-      .update({ lastSeenAt: new Date() })
-      .catch(() => undefined);
-
+    // [v2.6.2 · UPDATE] Eliminada actualización directa de lastSeenAt; se delega exclusivamente a LastSeenInterceptor (throttle 30s)
     request.user = {
       id: dbUser.id,
       name: dbUser.name,
       ecorreo: dbUser.ecorreo,
-      phone: dbUser.phone,      
+      phone: dbUser.phone,
       role: dbUser.role,
       tokenVersion: dbUser.tokenVersion,
     };
 
     return true;
+
   }
 }

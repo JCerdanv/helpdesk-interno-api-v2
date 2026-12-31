@@ -14,14 +14,17 @@ describe('AppController (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    // [v2.6.2 · UPDATE] Alinea prefijo global /api con src/main.ts
+    app.setGlobalPrefix('api');
     await app.init();
   });
 
-  it('/ (GET)', () => {
+  // [v2.6.2 · UPDATE] Valida ruta raíz /api y versión v2.6.2
+  it('/api (GET)', () => {
     return request(app.getHttpServer())
-      .get('/')
+      .get('/api')
       .expect(200)
-      .expect('Help Desk Interno API v2.6.0 operativa');
+      .expect('Help Desk Interno API v2.6.2 operativa');
   });
 
   afterEach(async () => {
