@@ -1,15 +1,32 @@
-# Help Desk Interno API v2.6.0 — Backend
+# Help Desk Interno API v2.6.2
 
-API REST escalable desarrollada con **NestJS 12**, **Prisma ORM 8** y **PostgreSQL** para la gestión integral de incidencias internas (tickets), soporte omnicanal, comunicados masivos con acuse de recibo y cierre automático (`@Cron`), trazabilidad de auditoría atómica, métricas de rendimiento separadas, monitoreo de personal en línea, preferencias persistentes por usuario, control de acceso por mantenimiento/auditoría y notificaciones operativas en tiempo real.
+API REST escalable construida con **NestJS 12**, **TypeScript**, **Prisma ORM** y **PostgreSQL (Supabase)** para la gestión integral de tickets de soporte técnico, coordinación interna, trazabilidad histórica, métricas SLA/CSAT, comunicados masivos, control de acceso en base de datos y experiencia UX personalizada por usuario en Swagger UI.
+
+---
+
+## Novedades de la versión v2.6.2
+
+* **Correlativo Atómico en Comunicados (`NotificationsService`):** Elimina condiciones de carrera en la emisión simultánea de comunicados masivos mediante la secuencia atómica `autoincrement()` de PostgreSQL dentro de transacciones.
+* **Optimización de Escrituras de Presencia (`JwtAuthGuard` + `LastSeenInterceptor`):** Suprime actualizaciones redundantes de `lastSeenAt` por cada petición HTTP, delegando el registro exclusivamente a `LastSeenInterceptor` con ventana *throttle* de 30 segundos.
+* **Sincronización Integral de Esquema DBML, Guardias y Pruebas:** Alinea `docs/database/helpdesk-schema.dbml` con las 8 tablas de Prisma 8 (`refresh_tokens`, `system_configs`, `users.preferences`, `users.lastSeenAt`), elimina decoradores `@UseGuards` duplicados en controladores y actualiza la suite E2E con prefijo `/api`.
+
+
+## Novedades de la versión v2.6.1
+
+* **Persistencia UX Unificada en PostgreSQL (`users.preferences`):** Se elimina por completo el almacenamiento local en archivo (`data/swagger-sections.json`) y la caché duplicada en `localStorage`. Las preferencias visuales de Swagger UI (`showCurl`, `showRequestUrl`, `showServerResponse`, `showResponseBody`, `showResponseHeaders`, `showRequestDuration`, `showResponsesSpec`) viven exclusivamente en la columna JSONB `preferences` de la tabla `users`.
+* **Endpoints `/api/swagger-ux/sections` 100% Autenticados:** Tanto `GET /api/swagger-ux/sections` como `PATCH /api/swagger-ux/sections` requieren autenticación Bearer JWT (`ADMIN`, `AGENTE` o `EMPLEADO`). Para visitantes sin sesión activa, Swagger UI conserva su comportamiento estándar sin ocultar bloques.
+* **Sincronización Total con `PATCH /api/users/me`:** Actualizar el perfil personal o sus preferencias desde `PATCH /api/users/me` fusiona de forma segura las claves en `users.preferences` (ignorando metadatos internos como `preferencesUpdatedAt` sin provocar `400 Bad Request`) y actualiza la interfaz de Swagger UI al instante.
+* **Control Global de Acceso y Mantenimiento (`system_configs`):** Interruptor persistido en PostgreSQL (`GET / PATCH /api/system/access-control`) que permite al `ADMIN` activar el modo mantenimiento o cerrar el auto-registro público desde la barra superior de Swagger UI (`🛡️ Control Acceso`), manteniendo siempre acceso total para administradores.
 
 ---
 
 ## Stack Tecnológico
 
-* **Runtime & Framework:** Node.js 24 · NestJS 12 · TypeScript (ESM nativo)
-* **Base de Datos & ORM:** PostgreSQL 15+ (compatible con Supabase Pooler) · Prisma ORM 8 (`@prisma/orm-postgres`)
-* **Seguridad, CI/CD & Tareas Programadas:** JWT (`@nestjs/jwt`) con rotación de `refresh_token` y cierre por inactividad por rol · **Blindaje HTTP contra Host Header / Cache Key Poisoning (`trust proxy = 1`, `Cache-Control: no-store`, validación estricta de `Host` y CORS)** · **Control de Acceso y Modo Mantenimiento persistente en PostgreSQL (`GET/PATCH /api/system/access-control`)** · **CI automatizado con GitHub Actions (`.github/workflows/ci.yml`)** · `@nestjs/schedule` (`@Cron`) · `bcryptjs` · `class-validator`
-* **Observabilidad & Docs:** Swagger OpenAPI (`/api/docs`) con bóveda multi-sesión JWT, **sensor en vivo de integridad del Seed (`INTACT_SEED` vs. `MODIFIED_DATA`)**, buscador instantáneo (`Ctrl + K`), **Modo Enfoque automático con auto-filtrado al abrir endpoints**, **Dashboard KPI en vivo (`📊 Resumen en Vivo`)**, **Centro de Comunicados Masivos arrastrable (`📢 Comunicado`) con Auditoría Direccional entre roles y descarga en PDF (`ADMIN`)**, **Modal Emergente de Control de Acceso (`🛡️ Control Acceso`)**, control granular persistente de secciones en PostgreSQL (`PATCH /api/users/me` y `GET/PATCH /api/swagger-ux/sections`) y pastillas flotantes arrastrables
+* **Backend:** NestJS 12 (`@nestjs/common`, `@nestjs/core`, `@nestjs/jwt`, `@nestjs/schedule`, `@nestjs/throttler`)
+* **Base de Datos y ORM:** PostgreSQL (Supabase) + Prisma ORM (`prisma-client`)
+* **Documentación Interactiva:** Swagger UI (`@nestjs/swagger`) con script UX personalizado (`src/config/swagger-custom.ts`)
+* **Validación y Seguridad:** `class-validator`, `class-transformer`, `bcrypt`, `helmet`, Rate Limiting global (60 req/min por IP)
+* **Pruebas:** Vitest + Supertest (`pnpm test` y `pnpm run test:e2e`)
 
 ---
 
@@ -187,7 +204,7 @@ El esquema relacional está gestionado mediante contrato tipado (`src/prisma/con
    pnpm run start:dev
    ```
    * **API Base:** `http://localhost:3000/api`
-   * **Swagger UI Interactivo (`UX v2.6.0`):** `http://localhost:3000/api/docs`
+   * **Swagger UI Interactivo (`UX v2.6.2`):** `http://localhost:3000/api/docs`
    * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` para monitoreo continuo con verificación activa de conexión a PostgreSQL)*
 
 ### Monitoreo de Disponibilidad (`GET /api/health`)
@@ -231,7 +248,7 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 ## Autenticación, Rotación de Tokens y Administración de Cuentas
 
 * **Registro público (`POST /api/auth/register`):** Crea cuentas con rol `EMPLEADO` (`name`, `ecorreo`, `password` mínimo 8 caracteres y `phone` opcional) y rechaza cualquier intento de enviar `role`. Si el administrador cierra el registro por mantenimiento (`registrationClosed: true`), responde `503 Service Unavailable`.
-* **Inicio de sesión y renovación silenciosa (`POST /api/auth/login` · `POST /api/auth/refresh` · `GET /api/auth/session-policy`):** Emite `access_token` de vida corta (`15m`) y `refresh_token` rotativo almacenado con hash SHA-256 en PostgreSQL, aplicando tiempos máximos de inactividad configurables por rol desde `.env` (`ADMIN`: 5 min, `AGENTE`: 15 min, `EMPLEADO`: 10 min). Limpia automáticamente sesiones caducadas o revocadas ante respuestas `401`.
+* **Inicio de sesión y renovación silenciosa (`POST /api/auth/login` · `POST /api/auth/refresh` · `GET /api/auth/session-policy`):** Emite `access_token` de vida corta (`15m`) y `refresh_token` rotativo almacenado con hash SHA-256 en PostgreSQL, aplicando tiempos máximos de inactividad configurables por rol desde `.env` (`ADMIN`: 7 min, `AGENTE`: 15 min, `EMPLEADO`: 10 min). Limpia automáticamente sesiones caducadas o revocadas ante respuestas `401`.
 * **Cierre de sesión inmediato (`POST /api/auth/logout` · `POST /api/auth/logout-all`):** Revoca los tokens activos y limpia `lastSeenAt = null` de forma atómica para que el usuario desaparezca al instante de `GET /api/users/online`.
 * **Autogestión de datos y preferencias persistentes (`PATCH /api/users/me` · `GET /api/auth/profile`):** Permite a cualquier usuario autenticado actualizar su `name`, `ecorreo`, `phone`, `password` (incrementando `tokenVersion`) y sus **`preferences` visuales en PostgreSQL** (sincronizadas entre navegadores/dispositivos con marca temporal `preferencesUpdatedAt`). En Swagger UI el formulario se autocompleta automáticamente con los datos actuales de la sesión.
 * **Administración de cuentas, roles y control de acceso (`ADMIN`):**
@@ -259,7 +276,7 @@ El script `src/prisma/seed.ts` limpia y reinicia las secuencias (`RESTART IDENTI
 | **Comentarios y Respuestas Rápidas** (`POST/GET /tasks/:id/comments`, `GET /tasks/:id/quick-replies`) | Solo en tickets propios (públicos) | Todos + notas internas (`isInternal`) + plantillas rápidas (`INTERNAL_COORDINATION`) | Todos + notas internas (`isInternal`) + plantillas rápidas (`INTERNAL_COORDINATION`) |
 | **Notificaciones, Comunicados y Auditoría (`v2.5.0`)** (`GET /notifications`, `POST /send`, `POST/PATCH /broadcast`, `GET /notifications/internal-audit`) | Consultar notificaciones y confirmar lectura con **`✅ Enterado`** | Enviar avisos directos/masivos, editar/reiniciar, cerrar con acta y ver métricas Emisor/Receptor | Todo lo anterior + **Auditoría direccional por grupos (`ADMIN ➔ AGENTE`, `ADMIN ➔ EMPLEADO`, `AGENTE ➔ EMPLEADO`) con correctivos en pantalla y descarga PDF** + configuración de cajas Swagger |
 | **Calificación CSAT** (`PATCH /tasks/:id/rate`) | Solo en tickets propios (`RESUELTO`/`CERRADO`) | No | No |
-| **Métricas y Exportación CSV** (`GET /tasks/metrics`, `GET /tasks/reports/productivity.csv`) | No | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV |
+| **Métricas y Exportación CSV** (`GET /tasks/metrics`, `GET /api/tasks/metrics/productivity/export`) | No | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV | Consulta de métricas separadas, **Dashboard KPI en vivo** y exportación CSV |
 
 ### Máquina de Estados del Ticket (`TicketStatus`)
 
@@ -294,7 +311,7 @@ flowchart TD
 
 ---
 
-## Canal de Notificaciones, Seguridad HTTP y Swagger UX (`v2.6.0`)
+## Canal de Notificaciones, Seguridad HTTP y Swagger UX (`v2.6.2`)
 
 * **Hardening HTTP y Control de Caché (`v2.5.0` · `src/main.ts`):** Configuración de `trust proxy = 1` para entornos *cloud* (Render), deshabilitación de `X-Powered-By`, validación estricta del encabezado `Host` contra lista blanca en producción (`RENDER_EXTERNAL_HOSTNAME`), CORS restringido sin fallback abierto `*` y cabeceras `Cache-Control: no-store, no-cache, must-revalidate, private` para prevenir *Cache Key Injection* y *Host Header Poisoning*.
 * **Control de Acceso y Modo Mantenimiento en Vivo (`v2.6.0` · `GET/PATCH /api/system/access-control`):** Modal emergente exclusivo para `ADMIN` (**`🛡️ Control Acceso`**) respaldado por la tabla `system_configs` en PostgreSQL y caché en memoria de 10 segundos. Permite cerrar accesos por mantenimiento/auditoría para `AGENTE` y `EMPLEADO` (bloqueando login, refresh y sesiones activas con `503`) y/o cerrar el auto-registro público (`POST /api/auth/register`), mostrando un banner rojo informativo mientras el `ADMIN` conserva acceso total para revertirlo en cualquier momento.
@@ -310,7 +327,7 @@ flowchart TD
 * **Analítica Emisor / Receptor (`GET /api/notifications/broadcast/metrics`):** Mide cuántos comunicados emitió cada `ADMIN`/`AGENTE` (manuales vs. automáticos) y el porcentaje de cumplimiento de lectura por receptor.
 * **Dashboard KPI Visual en Vivo (`📊 Resumen en Vivo`):** Despliega 4 tarjetas ejecutivas (Total de tickets, SLA promedio, CSAT y Tickets calificados) y barras de progreso por Estado, Prioridad y Categoría (respetando el color hexadecimal de BD) con auto-refresco cada 30 segundos.
 * **Modo Enfoque Automático con Auto-Filtrado (`v2.4.1`):** Al desplegar cualquier endpoint en Swagger UI, filtra automáticamente la ruta en el buscador superior, oculta el resto de rutas y categorías y muestra un banner superior (**`🎯 Modo Enfoque activo`**) con retorno rápido (`Esc`, `Limpiar` o **`↩️ Ver todos mis endpoints`**) al cerrarlo.
-* **Control Granular y Persistente de Cajas Swagger (`GET/PATCH /api/swagger-ux/sections`):** Permite configurar desde `.env` (`SWAGGER_SHOW_CURL`, `SWAGGER_SHOW_REQUEST_URL`, `SWAGGER_SHOW_SERVER_RESPONSE`, `SWAGGER_SHOW_RESPONSE_BODY`, `SWAGGER_SHOW_RESPONSE_HEADERS`, `SWAGGER_SHOW_REQUEST_DURATION` y `SWAGGER_SHOW_RESPONSES_SPEC`) o en vivo qué bloques mostrar, persistiendo la última selección en disco (`data/swagger-sections.json`) y en PostgreSQL por usuario (`users.preferences`).
+* **Control Granular y Persistente de Cajas Swagger (`GET/PATCH /api/swagger-ux/sections`):** Endpoints 100% autenticados (`ADMIN`, `AGENTE` o `EMPLEADO`) que permiten configurar en vivo qué bloques mostrar (`showCurl`, `showRequestUrl`, `showServerResponse`, `showResponseBody`, `showResponseHeaders`, `showRequestDuration` y `showResponsesSpec`) sin afectar la visualización de `Response body`, persistiendo cada cambio directamente en PostgreSQL (`users.preferences`) e indicando visualmente el envío con el botón **`✓ Ejecutado`** hasta editar algún campo o pulsar **Clear**.
 
 ---
 
@@ -366,14 +383,80 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 ---
 
-## Flujo de Trabajo Git
+## Endpoints Principales
 
-1. Crear rama desde `main` por funcionalidad: `feat/nombre-modulo` o `fix/descripcion`.
-2. Mantener commits atómicos siguiendo Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
-3. Abrir **Pull Request** hacia `main` verificando pruebas unitarias, E2E y compilación limpia (`pnpm test && pnpm run test:e2e && pnpm run build` / `0 errors`) antes del merge.
+### Sistema y Configuración UX (`AppController`)
+
+| Método | Ruta | Acceso | Descripción |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api` | Público | Verifica estado operativo (`Help Desk Interno API v2.6.2 operativa`) |
+| `GET` | `/api/health` | Público | Health check con consulta real a PostgreSQL (si `ENABLE_HEALTH_CHECK=true`) |
+| `GET` | `/api/system/access-control` | Público | Consulta el estado de `maintenanceMode` y `registrationClosed` en `system_configs` |
+| `PATCH` | `/api/system/access-control` | `ADMIN` | Activa/desactiva modo mantenimiento o cierre de registro en PostgreSQL |
+| `GET` | `/api/swagger-ux` | Público | Consulta si las mejoras visuales UX de Swagger están activas e integridad del Seed |
+| `PATCH` | `/api/swagger-ux` | `ADMIN` | Enciende o apaga las mejoras UX de Swagger UI en tiempo real |
+| `GET` | `/api/swagger-ux/sections` | Autenticado | Lee las preferencias de secciones Swagger desde `users.preferences` del usuario conectado |
+| `PATCH` | `/api/swagger-ux/sections` | Autenticado | Guarda preferencias individuales de secciones Swagger en `users.preferences` del usuario conectado |
+
+### Autenticación y Perfil (`AuthController` / `UsersController`)
+
+| Método | Ruta | Acceso | Descripción |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/login` | Público | Inicia sesión y devuelve `access_token`, `refresh_token` e `idleTimeoutMinutes` por rol |
+| `POST` | `/api/auth/refresh` | Público | Renueva tokens de sesión si el usuario mantiene actividad reciente |
+| `POST` | `/api/auth/logout` | Público | Revoca el `refresh_token` activo en PostgreSQL |
+| `POST` | `/api/auth/register` | Público | Registro de nuevos empleados (sujeto a `registrationClosed` en `system_configs`) |
+| `GET` | `/api/auth/profile` | Autenticado | Devuelve datos y `preferences` actuales del usuario autenticado |
+| `PATCH` | `/api/users/me` | Autenticado | Actualiza datos personales (`name`, `ecorreo`, `phone`, `password`) y `preferences` UX en PostgreSQL |
+| `GET` | `/api/users/online` | `ADMIN` | Lista usuarios activos en los últimos `N` minutos |
+
+### Tickets, Métricas, Categorías y Notificaciones
+
+| Módulo | Endpoints clave |
+| :--- | :--- |
+| **Tickets** | `POST /api/tasks`, `GET /api/tasks`, `GET /api/tasks/metrics`, `GET /api/tasks/metrics/productivity/export`, `PATCH /api/tasks/:id/assign`, `PATCH /api/tasks/:id/status`, `PATCH /api/tasks/:id/rate` |
+| **Categorías** | `GET /api/categories`, `POST /api/categories`, `PATCH /api/categories/:id`, `DELETE /api/categories/:id` |
+| **Notificaciones** | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `POST /api/notifications/broadcast`, `PATCH /api/notifications/broadcast/:id`, `PATCH /api/notifications/broadcast/:id/close`, `GET /api/notifications/broadcast/metrics`, `GET /api/notifications/internal-audit` |
+
+---
+
+## Persistencia de Preferencias UX en PostgreSQL (`users.preferences`)
+
+Cada usuario autenticado (`ADMIN`, `AGENTE` o `EMPLEADO`) posee su propio objeto JSONB en `users.preferences` con los siguientes valores por defecto (configurables inicialmente vía `.env`):
+
+```json
+{
+  "showCurl": true,
+  "showRequestUrl": true,
+  "showServerResponse": true,
+  "showResponseBody": true,
+  "showResponseHeaders": true,
+  "showRequestDuration": true,
+  "showResponsesSpec": true
+}
+```
+
+* Al iniciar sesión en Swagger UI (`/api/docs`), el cliente consulta `GET /api/swagger-ux/sections` con el token Bearer activo y aplica las reglas CSS correspondientes.
+* Al modificar preferencias mediante `PATCH /api/swagger-ux/sections` o `PATCH /api/users/me`, los cambios se persisten en PostgreSQL y se reflejan de inmediato en Swagger UI.
+* Si no hay sesión iniciada, Swagger UI no aplica filtros de ocultamiento sobre las secciones de respuesta.
+
+---
+
+## Scripts de Desarrollo y Pruebas
+
+```bash
+# Pruebas unitarias (Vitest)
+pnpm test
+
+# Pruebas End-to-End (Supertest)
+pnpm run test:e2e
+
+# Compilación de producción
+pnpm run build
+```
 
 ---
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.6.0 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.6.2 — Backend

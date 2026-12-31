@@ -1,0 +1,188 @@
+// docs/database/helpdesk-schema.dbml
+// [v2.6.2 · UPDATE] Esquema relacional Help Desk Interno API v2.6.2
+// Sincronizado al 100% con src/prisma/contract.prisma (8 tablas y 5 enums)
+
+Enum Role {
+  ADMIN
+  AGENTE
+  EMPLEADO
+}
+
+Enum TicketStatus {
+  ABIERTO
+  EN_PROCESO
+  RESUELTO
+  CERRADO
+}
+
+Enum TicketPriority {
+  BAJA
+  MEDIA
+  ALTA
+  URGENTE
+}
+
+Enum TicketChannel {
+  WEB
+  EMAIL
+  TELEFONO
+  PRESENCIAL
+}
+
+Enum NotificationType {
+  TICKET_CREATED
+  TICKET_ASSIGNED
+  STATUS_CHANGED
+  NEW_COMMENT
+}
+
+// [v2.6.2 · UPDATE] Incluye lastSeenAt y preferences
+Table users {
+  id varchar [pk, not null]
+  name varchar [not null]
+  ecorreo varchar [unique, not null]
+  phone varchar [null]
+  password varchar [not null]
+  role Role [not null, default: 'EMPLEADO']
+  isActive boolean [not null, default: true]
+  tokenVersion int [not null, default: 0]
+  lastLoginAt timestamp [null]
+  lastSeenAt timestamp [null]
+  preferences json [null]
+  deletedAt timestamp [null]
+  deletedById varchar [null]
+  createdAt timestamp [not null, default: `now()`]
+  updatedAt timestamp [not null]
+
+  indexes {
+    role
+    isActive
+    deletedAt
+  }
+}
+
+// [v2.6.2 · NEW] Persistencia de Refresh Tokens con rotación y revocación
+Table refresh_tokens {
+  id varchar [pk, not null]
+  tokenHash varchar [unique, not null]
+  userId varchar [not null, ref: > users.id]
+  userAgent varchar [null]
+  expiresAt timestamp [not null]
+  revokedAt timestamp [null]
+  createdAt timestamp [not null, default: `now()`]
+
+  indexes {
+    userId
+  }
+}
+
+Table categories {
+  id varchar [pk, not null]
+  name varchar [unique, not null]
+  slug varchar [unique, not null]
+  description varchar [null]
+  color varchar [not null, default: '#3B82F6']
+  isActive boolean [not null, default: true]
+  deletedAt timestamp [null]
+  deletedById varchar [null]
+  createdAt timestamp [not null, default: `now()`]
+  updatedAt timestamp [not null]
+
+  indexes {
+    isActive
+    deletedAt
+  }
+}
+
+Table tickets {
+  id varchar [pk, not null]
+  ticketNumber int [unique, increment, not null]
+  code varchar [unique, not null]
+  title varchar [not null]
+  description text [not null]
+  status TicketStatus [not null, default: 'ABIERTO']
+  priority TicketPriority [not null, default: 'MEDIA']
+  channel TicketChannel [not null, default: 'WEB']
+  creatorId varchar [not null, ref: > users.id]
+  assigneeId varchar [null, ref: > users.id]
+  categoryId varchar [not null, ref: > categories.id]
+  resolvedAt timestamp [null]
+  closedAt timestamp [null]
+  rating int [null]
+  ratingComment text [null]
+  ratedAt timestamp [null]
+  deletedAt timestamp [null]
+  deletedById varchar [null]
+  createdAt timestamp [not null, default: `now()`]
+  updatedAt timestamp [not null]
+
+  indexes {
+    status
+    priority
+    creatorId
+    assigneeId
+    categoryId
+    deletedAt
+    createdAt
+  }
+}
+
+Table comments {
+  id varchar [pk, not null]
+  content text [not null]
+  isInternal boolean [not null, default: false]
+  ticketId varchar [not null, ref: > tickets.id]
+  authorId varchar [not null, ref: > users.id]
+  createdAt timestamp [not null, default: `now()`]
+  updatedAt timestamp [not null]
+
+  indexes {
+    ticketId
+    authorId
+  }
+}
+
+Table ticket_histories {
+  id varchar [pk, not null]
+  ticketId varchar [not null, ref: > tickets.id]
+  actorId varchar [not null, ref: > users.id]
+  action varchar [not null]
+  field varchar [null]
+  oldValue text [null]
+  newValue text [null]
+  metadata json [null]
+  createdAt timestamp [not null, default: `now()`]
+
+  indexes {
+    ticketId
+    actorId
+  }
+}
+
+Table notifications {
+  id varchar [pk, not null]
+  userId varchar [not null, ref: > users.id]
+  ticketId varchar [null, ref: > tickets.id]
+  type NotificationType [not null]
+  title varchar [not null]
+  message text [not null]
+  isRead boolean [not null, default: false]
+  createdAt timestamp [not null, default: `now()`]
+
+  indexes {
+    userId
+    isRead
+    createdAt
+  }
+}
+
+// [v2.6.2 · NEW] Configuración global de mantenimiento y cierre de registro
+Table system_configs {
+  id varchar [pk, not null]
+  maintenanceMode boolean [not null, default: false]
+  registrationClosed boolean [not null, default: false]
+  maintenanceMessage varchar [null]
+  updatedBy varchar [null]
+  createdAt timestamp [not null, default: `now()`]
+  updatedAt timestamp [not null]
+}

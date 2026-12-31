@@ -1,4 +1,5 @@
 // src/users/dto/update-my-profile.dto.ts
+// [v2.6.1 · UPDATE] Datos personales + preferencias UX personalizadas de Swagger persistidas en PostgreSQL (users.preferences)
 
 import { Transform, Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -13,7 +14,6 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-// [v2.6 · NEW] DTO para validar preferencias visuales persistentes del usuario
 export class UserPreferencesDto {
   @ApiPropertyOptional({ example: true, description: 'Mostrar bloque Curl en Swagger UI' })
   @IsOptional()
@@ -49,6 +49,11 @@ export class UserPreferencesDto {
   @IsOptional()
   @IsBoolean({ message: 'showResponsesSpec debe ser booleano.' })
   showResponsesSpec?: boolean;
+
+  // [v2.6.1 · NEW] Permite reenviar sin error 400 la marca temporal devuelta por GET /api/auth/profile
+  @IsOptional()
+  @IsString()
+  preferencesUpdatedAt?: string;
 }
 
 export class UpdateMyProfileDto {
@@ -92,11 +97,10 @@ export class UpdateMyProfileDto {
   @MinLength(8, { message: 'La contraseña debe tener al menos 8 caracteres.' })
   password?: string;
 
-
-  // [v2.6 · NEW] Preferencias personales persistentes en PostgreSQL
   @ApiPropertyOptional({
     type: UserPreferencesDto,
-    description: 'Preferencias personales persistentes del usuario (sincronizadas entre navegadores).',
+    description:
+      'Personalización UX de parámetros de respuesta en Swagger UI (Curl, Request URL, Server response, Response body, Response headers, Request duration y Responses spec) persistida en PostgreSQL (users.preferences).',
   })
   @IsOptional()
   @IsObject({ message: 'preferences debe ser un objeto válido.' })

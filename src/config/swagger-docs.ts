@@ -1,8 +1,8 @@
 // src/config/swagger-docs.ts
 
 export const SWAGGER_API_TITLE = 'Help Desk Interno API';
-// [v2.6] Versión actualizada a 2.6.0
-export const SWAGGER_API_VERSION = '2.6.0';
+// [2.6.2 · UPDATE] Versión actualizada a 2.6.2
+export const SWAGGER_API_VERSION = '2.6.2';
 
 // review: Documentación OpenAPI y credenciales reales del Seed (45 tickets) modularizadas fuera de main.ts
 export const SWAGGER_API_DESCRIPTION =

@@ -13,6 +13,7 @@ import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { UsersModule } from '../src/users/users.module.js';
 
+// [v2.6.2 · UPDATE] Incluye lastSeenAt en TestUser para reflejar el esquema real actualizado en AuthService.login()
 type TestUser = {
   id: string;
   name: string;
@@ -24,9 +25,11 @@ type TestUser = {
   tokenVersion: number;
   deletedAt: Date | null;
   lastLoginAt: Date | null;
+  lastSeenAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
+
 
 function getStringField(value: unknown, key: string): string | undefined {
   if (typeof value !== 'object' || value === null || !(key in value)) {
@@ -184,6 +187,7 @@ describe('Users authorization (e2e)', () => {
         tokenVersion: 1,
         deletedAt: null,
         lastLoginAt: null,
+        lastSeenAt: null,
         createdAt: now,
         updatedAt: now,
       },
@@ -198,6 +202,7 @@ describe('Users authorization (e2e)', () => {
         tokenVersion: 1,
         deletedAt: null,
         lastLoginAt: null,
+        lastSeenAt: null,
         createdAt: now,
         updatedAt: now,
       },
@@ -212,6 +217,7 @@ describe('Users authorization (e2e)', () => {
         tokenVersion: 1,
         deletedAt: null,
         lastLoginAt: null,
+        lastSeenAt: null,
         createdAt: now,
         updatedAt: now,
       },

@@ -1,5 +1,6 @@
 // src/tasks/tasks.controller.ts
 
+// [v2.6.2 · UPDATE] Eliminados UseGuards, JwtAuthGuard y RolesGuard redundantes (ya registrados globalmente en AppModule)
 import {
   Body,
   Controller,
@@ -10,7 +11,6 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -27,8 +27,6 @@ import {
   type AuthenticatedUser,
 } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
-import { RolesGuard } from '../common/guards/roles.guard.js';
 import { AssignTaskDto } from './dto/assign-task.dto.js';
 import { CreateCommentDto } from './dto/create-comment.dto.js';
 import { CreateTaskDto } from './dto/create-task.dto.js';
@@ -39,9 +37,10 @@ import { TasksService } from './tasks.service.js';
 
 @ApiTags('Tickets (Incidencias)')
 @ApiBearerAuth('bearer')
-@UseGuards(JwtAuthGuard, RolesGuard)
+// [v2.6.2 · UPDATE] Guardias JWT y Roles heredados del registro global APP_GUARD
 @Controller('tasks')
 export class TasksController {
+
   constructor(private readonly tasksService: TasksService) {}
 
   @Post()
@@ -80,10 +79,13 @@ export class TasksController {
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="productividad-personal.csv"')
   @ApiProduces('text/csv')
+  
+  // [v2.6.2 · UPDATE] Alinea descripción OpenAPI con la codificación real UTF-8 con BOM
   @ApiOperation({
-    summary: '[ADMIN, AGENTE] Valor agregado · Exportar productividad diaria del personal a CSV (Excel Latin-1)',
+    summary: '[ADMIN, AGENTE] Valor agregado · Exportar productividad diaria del personal a CSV (UTF-8 BOM para Excel)',
   })
-  @ApiOkResponse({ description: 'Archivo CSV descargable en codificación Latin-1 listo para Excel.' })
+  @ApiOkResponse({ description: 'Archivo CSV descargable en codificación UTF-8 con BOM listo para Excel.' })
+
   exportProductivityCsv() {
     return this.tasksService.exportProductivityCsv();
   }

@@ -1,9 +1,8 @@
 // src/app.service.ts
 
 import { Injectable } from '@nestjs/common';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { PrismaService } from './prisma/prisma.service.js';
+import { DEFAULT_USER_PREFERENCES } from './users/users.service.js';
 
 export interface SwaggerSectionsVisibility {
   showCurl: boolean;
@@ -28,20 +27,9 @@ export interface SystemAccessControlState {
 export class AppService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // review: v2.4 · Archivo local para persistir la última configuración de secciones elegida por el ADMIN
-  private readonly sectionsFilePath = join(
-    process.cwd(),
-    'data',
-    'swagger-sections.json',
-  );
-
   // review: Estado vivo de mejoras UX de Swagger inicializado desde .env (ENABLE_SWAGGER_CUSTOM_UX)
   private swaggerCustomUxEnabled =
     process.env['ENABLE_SWAGGER_CUSTOM_UX'] !== 'false';
-
-  // review: v2.3 & v2.4 · Visibilidad granular cargada desde disco (o .env si es la primera vez)
-  private swaggerSections: SwaggerSectionsVisibility =
-    this.loadSwaggerSections();
 
   // [v2.6 · NEW] Caché en memoria de 10 segundos para evitar consultar SystemConfig en cada petición HTTP
   private accessControlCache: {
@@ -56,74 +44,21 @@ export class AppService {
     return raw.trim().toLowerCase() !== 'false';
   }
 
-  private getDefaultSectionsFromEnv(): SwaggerSectionsVisibility {
+  private getDefaultSections(): SwaggerSectionsVisibility {
     return {
-      showCurl: this.parseEnvBool('SWAGGER_SHOW_CURL', true),
-      showRequestUrl: this.parseEnvBool('SWAGGER_SHOW_REQUEST_URL', true),
-      showServerResponse: this.parseEnvBool('SWAGGER_SHOW_SERVER_RESPONSE', true),
-      showResponseBody: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_BODY', true),
-      showResponseHeaders: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_HEADERS', true),
-      showRequestDuration: this.parseEnvBool('SWAGGER_SHOW_REQUEST_DURATION', true),
-      showResponsesSpec: this.parseEnvBool('SWAGGER_SHOW_RESPONSES_SPEC', true),
+      showCurl: this.parseEnvBool('SWAGGER_SHOW_CURL', DEFAULT_USER_PREFERENCES.showCurl),
+      showRequestUrl: this.parseEnvBool('SWAGGER_SHOW_REQUEST_URL', DEFAULT_USER_PREFERENCES.showRequestUrl),
+      showServerResponse: this.parseEnvBool('SWAGGER_SHOW_SERVER_RESPONSE', DEFAULT_USER_PREFERENCES.showServerResponse),
+      showResponseBody: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_BODY', DEFAULT_USER_PREFERENCES.showResponseBody),
+      showResponseHeaders: this.parseEnvBool('SWAGGER_SHOW_RESPONSE_HEADERS', DEFAULT_USER_PREFERENCES.showResponseHeaders),
+      showRequestDuration: this.parseEnvBool('SWAGGER_SHOW_REQUEST_DURATION', DEFAULT_USER_PREFERENCES.showRequestDuration),
+      showResponsesSpec: this.parseEnvBool('SWAGGER_SHOW_RESPONSES_SPEC', DEFAULT_USER_PREFERENCES.showResponsesSpec),
     };
   }
 
-  private loadSwaggerSections(): SwaggerSectionsVisibility {
-    const defaults = this.getDefaultSectionsFromEnv();
-    try {
-      if (existsSync(this.sectionsFilePath)) {
-        const parsed = JSON.parse(
-          readFileSync(this.sectionsFilePath, 'utf8'),
-        ) as Partial<SwaggerSectionsVisibility>;
-        return {
-          showCurl:
-            typeof parsed.showCurl === 'boolean'
-              ? parsed.showCurl
-              : defaults.showCurl,
-          showRequestUrl:
-            typeof parsed.showRequestUrl === 'boolean'
-              ? parsed.showRequestUrl
-              : defaults.showRequestUrl,
-          showServerResponse:
-            typeof parsed.showServerResponse === 'boolean'
-              ? parsed.showServerResponse
-              : defaults.showServerResponse,
-          showResponseBody:
-            typeof parsed.showResponseBody === 'boolean'
-              ? parsed.showResponseBody
-              : defaults.showResponseBody,
-          showResponseHeaders:
-            typeof parsed.showResponseHeaders === 'boolean'
-              ? parsed.showResponseHeaders
-              : defaults.showResponseHeaders,
-          showRequestDuration:
-            typeof parsed.showRequestDuration === 'boolean'
-              ? parsed.showRequestDuration
-              : defaults.showRequestDuration,
-          showResponsesSpec:
-            typeof parsed.showResponsesSpec === 'boolean'
-              ? parsed.showResponsesSpec
-              : defaults.showResponsesSpec,
-        };
-      }
-    } catch {}
-    return defaults;
-  }
-
-  private persistSwaggerSections(): void {
-    try {
-      mkdirSync(dirname(this.sectionsFilePath), { recursive: true });
-      writeFileSync(
-        this.sectionsFilePath,
-        JSON.stringify(this.swaggerSections, null, 2),
-        'utf8',
-      );
-    } catch {}
-  }
-
-  // [v2.6 · UPDATE] Versión actualizada a v2.6.0 en la ruta raíz
+  // [v2.6.2 · UPDATE] Versión actualizada a v2.6.2 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.6.0 operativa';
+    return 'Help Desk Interno API v2.6.2 operativa';
   }
 
   // [v2.6 · NEW] Consulta real mínima a PostgreSQL (Supabase) para evitar pausa por inactividad de 7 días
@@ -247,8 +182,6 @@ export class AppService {
       updatedAt: updated?.updatedAt ?? new Date().toISOString(),
     };
 
-
-    // [v2.6 · NEW] Actualiza caché inmediatamente para que el cambio surta efecto al instante
     this.accessControlCache = {
       data: nextState,
       expiresAt: Date.now() + this.accessControlTtlMs,
@@ -296,14 +229,7 @@ export class AppService {
   }
 
   setSwaggerUxStatus(enabled: boolean) {
-    switch (enabled) {
-      case true:
-        this.swaggerCustomUxEnabled = true;
-        break;
-      default:
-        this.swaggerCustomUxEnabled = false;
-        break;
-    }
+    this.swaggerCustomUxEnabled = Boolean(enabled);
 
     return {
       message: this.swaggerCustomUxEnabled
@@ -313,22 +239,62 @@ export class AppService {
     };
   }
 
-  // review: v2.3 · Consulta la visibilidad granular actual de las secciones de Swagger UI
-  getSwaggerSections(): SwaggerSectionsVisibility {
-    return { ...this.swaggerSections };
+  // [v2.6.1 · NEW] Lee preferencias UX personalizadas del usuario autenticado desde PostgreSQL (users.preferences)
+  async getUserSwaggerSections(userId: string): Promise<SwaggerSectionsVisibility> {
+    const defaults = this.getDefaultSections();
+    const user = await this.prisma.orm.public.User.select('preferences')
+      .where({ id: userId })
+      .first();
+
+    const stored =
+      user?.preferences &&
+      typeof user.preferences === 'object' &&
+      !Array.isArray(user.preferences)
+        ? (user.preferences as Partial<SwaggerSectionsVisibility>)
+        : {};
+
+    return {
+      showCurl: typeof stored.showCurl === 'boolean' ? stored.showCurl : defaults.showCurl,
+      showRequestUrl: typeof stored.showRequestUrl === 'boolean' ? stored.showRequestUrl : defaults.showRequestUrl,
+      showServerResponse: typeof stored.showServerResponse === 'boolean' ? stored.showServerResponse : defaults.showServerResponse,
+      showResponseBody: typeof stored.showResponseBody === 'boolean' ? stored.showResponseBody : defaults.showResponseBody,
+      showResponseHeaders: typeof stored.showResponseHeaders === 'boolean' ? stored.showResponseHeaders : defaults.showResponseHeaders,
+      showRequestDuration: typeof stored.showRequestDuration === 'boolean' ? stored.showRequestDuration : defaults.showRequestDuration,
+      showResponsesSpec: typeof stored.showResponsesSpec === 'boolean' ? stored.showResponsesSpec : defaults.showResponsesSpec,
+    };
   }
 
-  // review: v2.3 & v2.4 · Actualiza en vivo qué cajas de Swagger UI se muestran u ocultan y lo guarda en disco
-  setSwaggerSections(
+  // [v2.6.1 · NEW] Guarda preferencias UX personalizadas del usuario autenticado en PostgreSQL (users.preferences)
+  async updateUserSwaggerSections(
+    userId: string,
     patch: Partial<SwaggerSectionsVisibility>,
-  ): SwaggerSectionsVisibility {
-    this.swaggerSections = {
-      ...this.swaggerSections,
+    ): Promise<SwaggerSectionsVisibility> {
+    const user = await this.prisma.orm.public.User.select('preferences')
+      .where({ id: userId })
+      .first();
+
+    const existingRaw =
+      user?.preferences &&
+      typeof user.preferences === 'object' &&
+      !Array.isArray(user.preferences)
+        ? (user.preferences as Record<string, unknown>)
+        : {};
+
+    const current = await this.getUserSwaggerSections(userId);
+    const next: SwaggerSectionsVisibility = {
+      ...current,
       ...Object.fromEntries(
         Object.entries(patch).filter(([, v]) => typeof v === 'boolean'),
       ),
     };
-    this.persistSwaggerSections();
-    return this.getSwaggerSections();
+    await this.prisma.orm.public.User.where({ id: userId }).update({
+      preferences: {
+        ...existingRaw,
+        ...next,
+        preferencesUpdatedAt: new Date().toISOString(),
+        } as never,
+      });
+    
+    return next;
   }
 }

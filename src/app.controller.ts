@@ -143,29 +143,34 @@ export class AppController {
     return this.appService.setSwaggerUxStatus(dto.enabled);
   }
 
-  @Public()
+  // [v2.6.1 · UPDATE] 100% autenticado: lee users.preferences desde PostgreSQL del usuario conectado
   @Get('swagger-ux/sections')
-  @ApiOperation({
-    summary: '[PÚBLICO] Consultar visibilidad granular de cajas en Swagger UI',
-    description:
-      'Devuelve qué bloques (Curl, Request URL, Server response, Response body, Response headers, Code/Description) están visibles.',
-  })
-  getSwaggerSections() {
-    return this.appService.getSwaggerSections();
-  }
-
-  @Patch('swagger-ux/sections')
-  @Roles('ADMIN')
   @ApiBearerAuth('bearer')
   @ApiOperation({
-    summary: '[ADMIN] Mostrar u ocultar cajas específicas de Swagger UI en vivo',
+    summary: '[AUTENTICADO] Consultar preferencias UX de secciones Swagger en PostgreSQL',
     description:
-      'Permite encender o apagar individualmente Curl, Request URL, Server response, Response body, Response headers o la tabla Code | Description.',
+      'Devuelve las preferencias personalizadas de visualización (Curl, Request URL, Server response, Response body, Response headers, Request duration y Responses spec) almacenadas en PostgreSQL (users.preferences) para el usuario autenticado (ADMIN, AGENTE o EMPLEADO).',
   })
-  updateSwaggerSections(@Body() dto: UpdateSwaggerSectionsDto) {
+  getSwaggerSections(@CurrentUser() user: AuthenticatedUser) {
+    return this.appService.getUserSwaggerSections(user.id);
+  }
+
+  // [v2.6.1 · UPDATE] 100% autenticado: persiste users.preferences en PostgreSQL para el usuario conectado
+  @Patch('swagger-ux/sections')
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: '[AUTENTICADO] Personalizar visibilidad de secciones Swagger UI en PostgreSQL',
+    description:
+      'Permite a cualquier usuario autenticado (ADMIN, AGENTE o EMPLEADO) encender o apagar individualmente Curl, Request URL, Server response, Response body, Response headers, Request duration o la tabla Code | Description, guardando el cambio directamente en PostgreSQL (users.preferences).',
+  })
+  async updateSwaggerSections(
+    @Body() dto: UpdateSwaggerSectionsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const sections = await this.appService.updateUserSwaggerSections(user.id, dto);
     return {
-      message: 'Visibilidad de secciones Swagger UI actualizada.',
-      sections: this.appService.setSwaggerSections(dto),
+      message: 'Preferencias UX de secciones Swagger UI guardadas en PostgreSQL.',
+      sections,
     };
   }
 }

@@ -106,14 +106,18 @@ export class UsersController {
     return this.usersService.createInternalUser(dto);
   }
 
-  // review: v2.0 · Autogestión de perfil personal (sin permitir cambio de rol ni estado)
+
+  // [v2.6.1 · UPDATE] Autogestión de perfil personal y personalización UX de respuestas Swagger en PostgreSQL
   @Patch('me')
   @ApiOperation({
-    summary: '[AUTENTICADO] Actualizar mis propios datos personales',
+    summary: '[AUTENTICADO] Actualizar datos personales y preferencias UX de Swagger (PostgreSQL)',
     description:
-      'Permite a cualquier usuario (ADMIN, AGENTE, EMPLEADO) actualizar su nombre, correo, teléfono o contraseña sin modificar su rol.',
+      'Permite a cualquier usuario autenticado (ADMIN, AGENTE, EMPLEADO) actualizar sus datos personales (nombre, correo, teléfono, contraseña) y personalizar la visualización de los parámetros de respuesta en Swagger UI (preferences: Curl, Request URL, Server response, Response body, Response headers, Request duration y Responses spec), guardando esta experiencia UX personalizada directamente en PostgreSQL (users.preferences).',
   })
-  @ApiResponse({ status: 200, description: 'Perfil actualizado correctamente.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Perfil y preferencias UX personalizadas guardadas en PostgreSQL.',
+  })
   @ApiResponse({ status: 409, description: 'El correo electrónico ya está en uso.' })
   updateMyProfile(
     @Body() dto: UpdateMyProfileDto,
