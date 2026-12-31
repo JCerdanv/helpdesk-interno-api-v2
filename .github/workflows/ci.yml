@@ -49,6 +49,7 @@ jobs:
         env:
           NODE_ENV: test
           JWT_SECRET: ci-test-secret-key-at-least-thirty-two-bytes-long
+          DATABASE_URL: postgresql://test:test@localhost:5432/helpdesk_test
         run: pnpm test
 
       # [v2.6.2 · NEW] Ejecuta pruebas End-to-End con Supertest en modo aislado
@@ -56,4 +57,5 @@ jobs:
         env:
           NODE_ENV: test
           JWT_SECRET: ci-test-secret-key-at-least-thirty-two-bytes-long
+          DATABASE_URL: postgresql://test:test@localhost:5432/helpdesk_test
         run: pnpm run test:e2e
