@@ -27,6 +27,9 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+// [v2.8.1 · NEW] Importa Throttle para proteger auditorías completas de notificaciones contra ráfagas
+import { Throttle } from '@nestjs/throttler';
+
 import { IsBooleanString, IsOptional } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
@@ -113,6 +116,9 @@ export class NotificationsController {
   // [v2.5] [BLOQUE 2C] Auditoría de uso interno de notificaciones (solo ADMIN) para evaluación en pantalla y PDF
   @Get('internal-audit')
   @Roles('ADMIN')
+  // [v2.8.1 · NEW] Limita auditorías globales a 6 req/min por IP para evitar picos de lectura en Supabase
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+
   @ApiOperation({
     summary: '[ADMIN] Auditoría de uso interno de notificaciones y recomendaciones',
     description:

@@ -108,7 +108,7 @@ async function bootstrap() {
   // Interceptor global para sanitizar y estructurar respuestas salientes
   app.useGlobalInterceptors(new SanitizeResponseInterceptor());
 
-  // [v2.8.0 · UPDATE] Swagger UI habilitado por defecto; puede desactivarse con ENABLE_SWAGGER=false para ahorrar RAM
+  // [v2.8.1 · UPDATE] Swagger UI habilitado por defecto; puede desactivarse con ENABLE_SWAGGER=false para ahorrar RAM
   if (process.env.ENABLE_SWAGGER !== 'false') {
     // Configuración base de OpenAPI / Swagger UI
     const swaggerConfig = new DocumentBuilder()
