@@ -282,8 +282,14 @@ export class UsersService {
   
 
 
+  
+  
   // review: v2.0 · Lista personal actualmente en línea (actividad en los últimos N minutos)
+  // [v2.8.0 · UPDATE] Filtra lastSeenAt directamente en PostgreSQL para evitar traer todos los usuarios activos a RAM
   async findOnlineUsers(windowMinutes = 5) {
+    const nowMs = Date.now();
+    const thresholdDate = new Date(nowMs - windowMinutes * 60_000);
+
     const users = await this.prisma.orm.public.User.select(
       'id',
       'name',
@@ -294,17 +300,11 @@ export class UsersService {
     )
       .where((f) => f.deletedAt.isNull())
       .where((f) => f.isActive.eq(true))
+      .where((f) => f.lastSeenAt.isNotNull())
+      .where((f) => f.lastSeenAt.gte(thresholdDate))
       .all();
 
-    const nowMs = Date.now();
-    const thresholdMs = nowMs - windowMinutes * 60_000;
-
     const online = users
-      .filter(
-        (u) =>
-          u.lastSeenAt !== null &&
-          new Date(u.lastSeenAt).getTime() >= thresholdMs,
-      )
       .map((u) => {
         const lastSeenDate = new Date(u.lastSeenAt!);
         const idleSeconds = Math.max(
@@ -337,6 +337,7 @@ export class UsersService {
   }
 
 }
+
 
 
 

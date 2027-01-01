@@ -5,7 +5,7 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { createObserveModule } from '@nestjs/observe';
+// [v2.8.0 · UPDATE] Eliminada importación de @nestjs/observe para ahorrar ~30-40 MB de RAM en Render
 import { AppController } from './app.controller.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CategoriesModule } from './categories/categories.module.js';
@@ -19,8 +19,6 @@ import { UsersModule } from './users/users.module.js';
 
 // [v2.7.0 · NEW] Bus de eventos en memoria para notificaciones en tiempo real (SSE)
 import { EventEmitterModule } from '@nestjs/event-emitter';
-
-export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
 @Module({
   imports: [
@@ -45,11 +43,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
           },
         };
       },
-    }),
-    ObserveModule.forRoot({
-      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
-      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
-      serviceId: 'proyecto-scrum',
     }),
 
     // review: v2.1 · Rate Limiting global (máximo 60 peticiones por minuto por IP)
@@ -78,4 +71,3 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
   ],
 })
 export class AppModule {}
-

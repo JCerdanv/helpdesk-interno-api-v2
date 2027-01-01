@@ -1,5 +1,5 @@
 // docs/database/helpdesk-schema.dbml
-// [v2.6.2 · UPDATE] Esquema relacional Help Desk Interno API v2.6.2
+// [v2.8.0 · UPDATE] Esquema relacional Help Desk Interno API v2.8.0
 // Sincronizado al 100% con src/prisma/contract.prisma (8 tablas y 5 enums)
 
 Enum Role {
@@ -22,11 +22,14 @@ Enum TicketPriority {
   URGENTE
 }
 
+// [v2.8.0 · UPDATE] Canales sincronizados con src/prisma/contract.prisma
 Enum TicketChannel {
   WEB
-  EMAIL
+  WHATSAPP
+  FACEBOOK
   TELEFONO
-  PRESENCIAL
+  SMS
+  CORREO
 }
 
 Enum NotificationType {
@@ -94,6 +97,7 @@ Table categories {
   }
 }
 
+// [v2.8.0 · UPDATE] Sincronizado con contactInfo y firstResponseAt del contrato real
 Table tickets {
   id varchar [pk, not null]
   ticketNumber int [unique, increment, not null]
@@ -103,9 +107,11 @@ Table tickets {
   status TicketStatus [not null, default: 'ABIERTO']
   priority TicketPriority [not null, default: 'MEDIA']
   channel TicketChannel [not null, default: 'WEB']
+  contactInfo varchar [null]
   creatorId varchar [not null, ref: > users.id]
   assigneeId varchar [null, ref: > users.id]
   categoryId varchar [not null, ref: > categories.id]
+  firstResponseAt timestamp [null]
   resolvedAt timestamp [null]
   closedAt timestamp [null]
   rating int [null]
@@ -127,12 +133,15 @@ Table tickets {
   }
 }
 
+// [v2.8.0 · UPDATE] Incluye campos de Soft Delete (deletedAt, deletedById)
 Table comments {
   id varchar [pk, not null]
   content text [not null]
   isInternal boolean [not null, default: false]
   ticketId varchar [not null, ref: > tickets.id]
   authorId varchar [not null, ref: > users.id]
+  deletedAt timestamp [null]
+  deletedById varchar [null]
   createdAt timestamp [not null, default: `now()`]
   updatedAt timestamp [not null]
 
