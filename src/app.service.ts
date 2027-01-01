@@ -25,11 +25,21 @@ export interface SystemAccessControlState {
 }
 
 // [v2.7 · NEW] Interfaz de respuesta auditada para el chequeo de salud de Supabase cada 12h
+
 export interface DatabaseHealthResult {
   connected: boolean;
   mode: 'live' | 'cached';
   lastDatabaseCheck: string | null;
   nextDatabaseCheck: string | null;
+}
+
+// [v2.8.0 · NEW] Interfaz tipada para el estado de mejoras UX y sensor del Seed
+export interface SwaggerUxStatusResult {
+  enabled: boolean;
+  source: string;
+  seedBaseline: number;
+  totalTickets: number;
+  seedStatus: 'INTACT_SEED' | 'MODIFIED_DATA' | 'UNKNOWN';
 }
 
 @Injectable()
@@ -46,6 +56,15 @@ export class AppService {
     expiresAt: number;
   } | null = null;
   private readonly accessControlTtlMs = 10_000;
+
+  // [v2.8.0 · NEW] Caché en memoria de 15 segundos para evitar escanear tickets en cada polling de GET /api/swagger-ux
+  private swaggerUxCache: {
+    data: SwaggerUxStatusResult;
+    expiresAt: number;
+  } | null = null;
+  private readonly swaggerUxTtlMs = 15_000;
+
+
 
   // [v2.7 · NEW] Control en memoria para ping real a Supabase cada 12 horas y bloqueo de peticiones simultáneas
   private lastSupabasePingAt = 0;
@@ -74,7 +93,7 @@ export class AppService {
 
   // [v2.7 · UPDATE] Versión actualizada a v2.7 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.7.0 operativa';
+    return 'Help Desk Interno API v2.8.0 operativa';
   }
 
   // [v2.7 · UPDATE] Consulta real a PostgreSQL (Supabase) cada 12h; responde en modo 'cached' el resto del tiempo
@@ -250,8 +269,19 @@ export class AppService {
     return nextState;
   }
 
+  
+
   // [v2.5] Devuelve estado UX + validación ligera de si la BD mantiene el Seed intacto (45 tickets) o tiene cambios
-  async getSwaggerUxStatus() {
+  // [v2.8.0 · UPDATE] Caché en memoria de 15s para reducir en >95% las lecturas repetitivas a Supabase
+  async getSwaggerUxStatus(): Promise<SwaggerUxStatusResult> {
+    const now = Date.now();
+    if (this.swaggerUxCache && this.swaggerUxCache.expiresAt > now) {
+      return {
+        ...this.swaggerUxCache.data,
+        enabled: this.swaggerCustomUxEnabled,
+      };
+    }
+
     const seedBaseline = 45;
     let totalTickets = seedBaseline;
     let seedStatus: 'INTACT_SEED' | 'MODIFIED_DATA' | 'UNKNOWN' = 'UNKNOWN';
@@ -279,17 +309,28 @@ export class AppService {
           : 'MODIFIED_DATA';
     } catch {}
 
-    return {
+    const result: SwaggerUxStatusResult = {
       enabled: this.swaggerCustomUxEnabled,
       source: 'runtime-admin-toggle',
       seedBaseline,
       totalTickets,
       seedStatus,
     };
+
+    this.swaggerUxCache = {
+      data: result,
+      expiresAt: now + this.swaggerUxTtlMs,
+    };
+
+    return result;
   }
 
   setSwaggerUxStatus(enabled: boolean) {
     this.swaggerCustomUxEnabled = Boolean(enabled);
+    // [v2.8.0 · UPDATE] Sincroniza al instante la caché de estado UX si existe
+    if (this.swaggerUxCache) {
+      this.swaggerUxCache.data.enabled = this.swaggerCustomUxEnabled;
+    }
 
     return {
       message: this.swaggerCustomUxEnabled

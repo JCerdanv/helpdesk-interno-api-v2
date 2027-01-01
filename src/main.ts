@@ -5,7 +5,8 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 // [v2.5] Tipos explícitos de Express para el middleware de seguridad HTTP y control de caché
 import type { NextFunction, Request, Response } from 'express';
-import { AppModule, ObserveInstrument } from './app.module.js';
+// [v2.8.0 · UPDATE] Eliminado ObserveInstrument de @nestjs/observe para optimizar arranque y RAM
+import { AppModule } from './app.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { SanitizeResponseInterceptor } from './common/interceptors/sanitize-response.interceptor.js';
 import { createSpanishValidationException } from './common/validation.js';
@@ -22,9 +23,8 @@ try {
 } catch {}
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    instrument: ObserveInstrument,
-  });
+  // [v2.8.0 · UPDATE] Inicialización limpia sin instrumentación en memoria de @nestjs/observe
+  const app = await NestFactory.create(AppModule);
 
   // [v2.5] Acceso a la instancia subyacente de Express para configurar políticas a nivel de servidor HTTP
   const httpAdapter = app.getHttpAdapter().getInstance();
@@ -108,42 +108,47 @@ async function bootstrap() {
   // Interceptor global para sanitizar y estructurar respuestas salientes
   app.useGlobalInterceptors(new SanitizeResponseInterceptor());
 
-  // Configuración base de OpenAPI / Swagger UI
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle(SWAGGER_API_TITLE)
-    .setDescription(SWAGGER_API_DESCRIPTION)
-    .setVersion(SWAGGER_API_VERSION)
-    .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-        description: 'Ingresa el token JWT generado en /api/auth/login',
-      },
-      'bearer',
-    )
-    .build();
+  // [v2.8.0 · UPDATE] Swagger UI habilitado por defecto; puede desactivarse con ENABLE_SWAGGER=false para ahorrar RAM
+  if (process.env.ENABLE_SWAGGER !== 'false') {
+    // Configuración base de OpenAPI / Swagger UI
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle(SWAGGER_API_TITLE)
+      .setDescription(SWAGGER_API_DESCRIPTION)
+      .setVersion(SWAGGER_API_VERSION)
+      .addBearerAuth(
+        {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+          description: 'Ingresa el token JWT generado en /api/auth/login',
+        },
+        'bearer',
+      )
+      .build();
 
-  // Generación del documento OpenAPI e inyección de interfaz personalizada (swagger-custom.ts)
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup(`${apiPrefix}/docs`, app, document, {
-    customJsStr: swaggerCustomJsStr,
-    swaggerOptions: {
-      persistAuthorization: true,
-      docExpansion: 'list',
-      defaultModelsExpandDepth: 0,
-      filter: true,
-      displayRequestDuration: true,
-    },
-  });
+    // Generación del documento OpenAPI e inyección de interfaz personalizada (swagger-custom.ts)
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup(`${apiPrefix}/docs`, app, document, {
+      customJsStr: swaggerCustomJsStr,
+      swaggerOptions: {
+        persistAuthorization: true,
+        docExpansion: 'list',
+        defaultModelsExpandDepth: 0,
+        filter: true,
+        displayRequestDuration: true,
+      },
+    });
+  }
 
   // Arranque del servidor HTTP en el puerto asignado por el entorno
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
   console.log(`Servidor corriendo en: http://localhost:${port}/${apiPrefix}`);
-  console.log(
-    `Documentación Swagger UI (UX v${SWAGGER_API_VERSION}): http://localhost:${port}/${apiPrefix}/docs`,
-  );
+  if (process.env.ENABLE_SWAGGER !== 'false') {
+    console.log(
+      `Documentación Swagger UI (UX v${SWAGGER_API_VERSION}): http://localhost:${port}/${apiPrefix}/docs`,
+    );
+  }
 }
 
 await bootstrap();

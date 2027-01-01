@@ -1,10 +1,16 @@
-# Help Desk Interno API v2.7.0
+# Help Desk Interno API v2.8.0
 
 ---
 
 API REST escalable construida con **NestJS 12**, **TypeScript**, **Prisma ORM** y **PostgreSQL (Supabase)** para la gestión integral de tickets de soporte técnico, coordinación interna, trazabilidad histórica, métricas SLA/CSAT, comunicados masivos, control de acceso en base de datos y experiencia UX personalizada por usuario en Swagger UI.
 
 ---
+
+## Novedades de la versión v2.8.0
+
+* **Resiliencia de Pool y Soporte Supabase Pooler (`src/prisma/db.ts`):** Límite estricto de **5 conexiones simultáneas** y *timeouts* cortos (`connection_limit=5`, `pool_timeout=5`, `connect_timeout=5`), optimizado para el **Transaction Pooler de Supabase (puerto `6543`)** en producción.
+* **Caché de Sensor Seed y `@Cron` Inteligente (`AppService` · `NotificationsService`):** Caché en memoria de **15 segundos** en `GET /api/swagger-ux` (reduciendo >95% las lecturas repetitivas), filtrado directo de `lastSeenAt` en SQL para `GET /api/users/online` y salida temprana en `0 ms` para el `@Cron` cuando no hay comunicados programados activos.
+* **Optimización de Memoria RAM para Render (512 MB):** Ajuste de heap V8 (`--max-old-space-size=380` en `start:prod`), eliminación de `@nestjs/observe` (~30–40 MB menos de RAM base), poda automática de caché en `LastSeenInterceptor` y soporte opcional `ENABLE_SWAGGER=false`.
 
 ## Novedades de la versión v2.7.0
 
@@ -198,7 +204,7 @@ El esquema relacional está gestionado mediante contrato tipado (`src/prisma/con
    ```bash
    cp .env.example .env
    ```
-   > **Nota para Supabase Pooler (puerto `6543`):** Agrega `?pgbouncer=true&connection_limit=10&pool_timeout=20&connect_timeout=15` dentro de las comillas de `DATABASE_URL` para evitar timeouts ante múltiples clientes concurrentes.
+   > **Nota para Supabase Pooler en producción (puerto `6543`):** Agrega `?pgbouncer=true&connection_limit=5&pool_timeout=5&connect_timeout=5` dentro de las comillas de `DATABASE_URL` en Render para evitar saturación ante picos concurrentes (reserva el puerto `5432` para ejecutar `prisma db init` y `pnpm seed` en local).
 
 3. **Emitir el contrato de Prisma 8, crear tablas y ejecutar el Seed:**
    ```bash
@@ -212,13 +218,13 @@ El esquema relacional está gestionado mediante contrato tipado (`src/prisma/con
    pnpm run start:dev
    ```
    * **API Base:** `http://localhost:3000/api`
-   * **Swagger UI Interactivo (`UX v2.7.0`):** `http://localhost:3000/api/docs`
+   * **Swagger UI Interactivo (`UX v2.8.0`):** `http://localhost:3000/api/docs`
    * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` con ping real a Supabase cada 12h)*
 
 
 ### Monitoreo de Disponibilidad (`GET /api/health`)
 
-El servidor expone un endpoint público (`@Public()`) protegido con límite de tasa (`6 req/min` por IP) diseñado para servicios de monitoreo externo (como **UptimeRobot** cada 10 min) que mantiene activo el contenedor en *cloud* (Render) y consulta la base de datos en **Supabase** cada **12 horas** mediante una lectura mínima (`SELECT id FROM categories LIMIT 1`):
+El servidor expone un endpoint público (`@Public()`) protegido con límite de tasa (`6 req/min` por IP) diseñado para servicios de monitoreo externo (como **UptimeRobot** cada **5 minutos**) que mantiene activo el contenedor en *cloud* (Render) y consulta la base de datos en **Supabase** cada **12 horas** mediante una lectura mínima (`SELECT id FROM categories LIMIT 1`):
 
 * **Activación:** Requiere `ENABLE_HEALTH_CHECK=true` en el entorno (devuelve `404 Not Found` si está deshabilitado, `429 Too Many Requests` si excede 6 req/min por IP, o `503 Service Unavailable` si PostgreSQL no responde).
 * **Respuesta (`200 OK`):**
@@ -402,7 +408,7 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 | Método | Ruta | Acceso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api` | Público | Verifica estado operativo (`API Help Desk Interno v2.7`) |
+| `GET` | `/api` | Público | Verifica estado operativo (`API Help Desk Interno API v2.8.0 operativa`) |
 | `GET` | `/api/health` | Público | Health check (6 req/min por IP) con consulta real a Supabase cada 12h (`mode: live \| cached`) |
 | `GET` | `/api/system/access-control` | Público | Consulta el estado de `maintenanceMode` y `registrationClosed` en `system_configs` |
 | `PATCH` | `/api/system/access-control` | `ADMIN` | Activa/desactiva modo mantenimiento o cierre de registro en PostgreSQL |
@@ -472,4 +478,4 @@ pnpm run build
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.7.0 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.8.0 — Backend

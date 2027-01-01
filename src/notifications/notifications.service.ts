@@ -37,7 +37,10 @@ export interface DispatchNotificationPayload {
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   private readonly transporter: Transporter | null = null;
-    
+
+  // [v2.8.0 · NEW] Flag en memoria para evitar consultas @Cron cada minuto cuando no hay comunicados programados activos
+  private hasPendingScheduledBroadcasts = true;
+
     
   constructor(
     private readonly prisma: PrismaService,
@@ -343,6 +346,9 @@ export class NotificationsService {
 
 
 
+
+
+
     const formattedTitle = `📢 [${sender.role} · ${sender.name}] ${dto.title}`;
 
     for (const recipient of filteredRecipients) {
@@ -354,6 +360,12 @@ export class NotificationsService {
         message: dto.message,
       });
     }
+
+    // [v2.8.0 · NEW] Habilita vigilancia @Cron únicamente si el comunicado tiene plazo de cierre automático
+    if (hasDeadline) {
+      this.hasPendingScheduledBroadcasts = true;
+    }
+
 
     return {
       message: `Comunicado enviado a ${filteredRecipients.length} usuario(s) activo(s) (${target}).`,
@@ -492,6 +504,13 @@ export class NotificationsService {
         isRead: false,
       });
     });
+
+
+    // [v2.8.0 · NEW] Reactiva vigilancia @Cron si al editar se estableció un nuevo plazo límite
+    if (hasNewDeadline) {
+      this.hasPendingScheduledBroadcasts = true;
+    }
+
 
     return {
       message: `Comunicado ${ticket.code} actualizado y alerta reiniciada para ${existingNotifications.length} usuario(s).`,
@@ -657,9 +676,14 @@ export class NotificationsService {
     };
   }
 
+  
+  
   // [BLOQUE 7] Tarea programada cada minuto: cierra automáticamente comunicados cuyo plazo límite expiró
+  // [v2.8.0 · UPDATE] Salida temprana en 0 ms cuando no existen comunicados con plazo activo
   @Cron(CronExpression.EVERY_MINUTE)
   async autoCloseExpiredBroadcasts(): Promise<void> {
+    if (!this.hasPendingScheduledBroadcasts) return;
+
     try {
       const openBroadcasts = await this.prisma.orm.public.Ticket.select(
         'id',
@@ -674,9 +698,14 @@ export class NotificationsService {
       const candidateTickets = openBroadcasts.filter((t) =>
         t.title.startsWith('[COMUNICADO'),
       );
-      if (candidateTickets.length === 0) return;
+      if (candidateTickets.length === 0) {
+        // [v2.8.0 · NEW] Apaga el sondeo periódico hasta que se emita un nuevo comunicado con plazo
+        this.hasPendingScheduledBroadcasts = false;
+        return;
+      }
 
       const now = Date.now();
+      let activeScheduledCount = 0;
 
       for (const ticket of candidateTickets) {
         const histories = await this.prisma.orm.public.TicketHistory.select(
@@ -720,7 +749,14 @@ export class NotificationsService {
           this.logger.log(
             `Comunicado ${ticket.code} cerrado automáticamente por vencimiento de plazo.`,
           );
+        } else if (Number.isFinite(deadlineMs) && deadlineMs > now) {
+          activeScheduledCount++;
         }
+      }
+
+      // [v2.8.0 · NEW] Si no quedan comunicados abiertos con plazo pendiente, detiene consultas futuras
+      if (activeScheduledCount === 0) {
+        this.hasPendingScheduledBroadcasts = false;
       }
     } catch (error) {
       this.logger.warn(
@@ -728,6 +764,7 @@ export class NotificationsService {
       );
     }
   }
+
 
 
 

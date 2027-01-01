@@ -1,9 +1,9 @@
 # .github/workflows/ci.yml
-# [v2.7.0 · UPDATE] Pipeline de Integración Continua (CI) ajustado a pnpm v10, Node.js 24 y Health Check v2.7.0
+# [v2.8.0 · UPDATE] Pipeline de Integración Continua (CI) ajustado a pnpm v10, Node.js 24 y Health Check v2.7.0
 
-name: CI - Help Desk API v2.7.0
+name: CI - Help Desk API v2.8.0
 
-# [v2.7.0 · UPDATE] Se ejecuta en pushes y Pull Requests hacia main, release/* y feat/*
+# [v2.8.0 · UPDATE] Se ejecuta en pushes y Pull Requests hacia main, release/* y feat/*
 on:
   push:
     branches: [main, 'release/**', 'feat/**']
