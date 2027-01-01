@@ -38,12 +38,12 @@ describe('AppController (e2e)', () => {
     await app.init();
   });
 
-  // [v2.7 · UPDATE] Valida ruta raíz /api y versión v2.7.0
+  // [v2.8 · UPDATE] Valida ruta raíz /api y versión v2.8.0
   it('/api (GET)', () => {
     return request(app.getHttpServer())
       .get('/api')
       .expect(200)
-      .expect('Help Desk Interno API v2.7.0 operativa');
+      .expect('Help Desk Interno API v2.8.0 operativa');
   });
 
   // [v2.7 · NEW] Valida auditoría live -> cached (12h) y bloqueo anti-abuso 429 (>6 req/min) en /api/health
