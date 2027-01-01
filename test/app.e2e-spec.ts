@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
+import { PrismaService } from './../src/prisma/prisma.service.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -11,10 +12,28 @@ describe('AppController (e2e)', () => {
     process.env.JWT_SECRET ??= 'test-secret-of-at-least-thirty-two-bytes';
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      // [v2.7.0 · UPDATE] Simula respuesta saludable de PostgreSQL en test E2E aislado (sin depender de Supabase en CI)
+      .overrideProvider(PrismaService)
+      .useValue({
+        client: {
+          executeRaw: async () => [{ '?column?': 1 }],
+        },
+        orm: {
+          public: {
+            SystemConfig: {
+              select: () => ({
+                where: () => ({
+                  first: async () => null,
+                }),
+              }),
+            },
+          },
+        },
+      })
+      .compile();
 
     app = moduleFixture.createNestApplication();
-
 
     // [v2.6.2 · UPDATE] Alinea prefijo global /api con src/main.ts
     app.setGlobalPrefix('api');
@@ -33,7 +52,7 @@ describe('AppController (e2e)', () => {
   it('/api/health (GET) audita live -> cached y bloquea saturación con 429', async () => {
     process.env.ENABLE_HEALTH_CHECK = 'true';
 
-    // 1ra petición: consulta real a Supabase (mode: 'live')
+    // 1ra petición: consulta real/mocked a PostgreSQL (mode: 'live')
     const first = await request(app.getHttpServer())
       .get('/api/health')
       .expect(200);
@@ -59,9 +78,8 @@ describe('AppController (e2e)', () => {
     await request(app.getHttpServer()).get('/api/health').expect(429);
   });
 
-
-
   afterEach(async () => {
     await app.close();
   });
 });
+
