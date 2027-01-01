@@ -11,23 +11,25 @@ describe('AppController (e2e)', () => {
 
   beforeEach(async () => {
     process.env.JWT_SECRET ??= 'test-secret-of-at-least-thirty-two-bytes';
-    // [v2.7.0 · UPDATE] Habilita /api/health antes de inicializar el contenedor NestJS
     process.env.ENABLE_HEALTH_CHECK = 'true';
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
-
-    // [v2.7.0 · UPDATE] Simula respuesta saludable de PostgreSQL en cualquier consulta raw/ORM de PrismaService
-    const prisma = moduleFixture.get(PrismaService);
-    const clientProxy = prisma.client as unknown as Record<string, unknown>;
-    for (const method of ['executeRaw', '$queryRaw', '$queryRawUnsafe', '$executeRawUnsafe']) {
-      if (typeof clientProxy[method] === 'function') {
-        vi.spyOn(clientProxy as Record<string, (...args: unknown[]) => unknown>, method).mockResolvedValue([
-          { '?column?': 1 },
-        ]);
-      }
-    }
+    })
+      // [v2.7.0 · UPDATE] Simula respuesta saludable de Category.select().first() en PrismaService (idéntico a health.e2e-spec.ts)
+      .overrideProvider(PrismaService)
+      .useValue({
+        orm: {
+          public: {
+            Category: {
+              select: vi.fn().mockReturnValue({
+                first: vi.fn().mockResolvedValue({ id: 'cat-1' }),
+              }),
+            },
+          },
+        },
+      })
+      .compile();
 
     app = moduleFixture.createNestApplication();
 
