@@ -22,6 +22,9 @@ import {
   ApiProduces,
   ApiTags,
 } from '@nestjs/swagger';
+// [v2.8.1 · NEW] Importa Throttle para proteger exportaciones CSV pesadas contra ráfagas
+import { Throttle } from '@nestjs/throttler';
+
 import {
   CurrentUser,
   type AuthenticatedUser,
@@ -73,12 +76,16 @@ export class TasksController {
     return this.tasksService.getMetrics();
   }
 
+  
   @Get('metrics/productivity/export')
   @Roles('ADMIN', 'AGENTE')
-  // @Header('Content-Type', 'text/csv; charset=iso-8859-1')
+  // [v2.8.1 · NEW] Limita descargas CSV agregadas a 6 req/min por IP para proteger el pool de 5 conexiones
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="productividad-personal.csv"')
   @ApiProduces('text/csv')
+  
   
   // [v2.6.2 · UPDATE] Alinea descripción OpenAPI con la codificación real UTF-8 con BOM
   @ApiOperation({

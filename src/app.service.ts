@@ -91,9 +91,9 @@ export class AppService {
 
 
 
-  // [v2.7 · UPDATE] Versión actualizada a v2.7 en la ruta raíz
+  // [v2.8.1 · UPDATE] Versión actualizada a v2.7 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.8.0 operativa';
+    return 'Help Desk Interno API v2.8.1 operativa';
   }
 
   // [v2.7 · UPDATE] Consulta real a PostgreSQL (Supabase) cada 12h; responde en modo 'cached' el resto del tiempo

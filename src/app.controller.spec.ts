@@ -64,7 +64,7 @@ describe('AppController', () => {
           useValue: {
             getHello: vi
               .fn()
-              .mockReturnValue('Help Desk Interno API v2.8.0 operativa'),
+              .mockReturnValue('Help Desk Interno API v2.8.1 operativa'),
             checkDatabaseHealth,
             getAccessControl: vi.fn().mockResolvedValue({
               maintenanceMode: false,
@@ -89,10 +89,10 @@ describe('AppController', () => {
 
 
   describe('root', () => {
-    // [v2.8.0 · UPDATE] Actualiza descripción del test unitario a v2.8.0
-    it('should return "Help Desk Interno API v2.8.0 operativa"', () => {
+    // [v2.8.1 · UPDATE] Actualiza descripción del test unitario a v2.8.1
+    it('should return "Help Desk Interno API v2.8.1 operativa"', () => {
       expect(appController.getHello()).toBe(          
-        'Help Desk Interno API v2.8.0 operativa',
+        'Help Desk Interno API v2.8.1 operativa',
       );
     });
   });

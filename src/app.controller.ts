@@ -61,13 +61,14 @@ export class AppController {
   }
 
   // [v2.7 · UPDATE] Endpoint de monitoreo público (6 req/min por IP) con auditoría de ping a Supabase cada 12h
+  // [v2.8.1 · UPDATE] Expone telemetría nativa de memoria RAM (memoryMb / memoryLimitMb) en tiempo real
   @Public()
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Get('health')
   @ApiOperation({
-    summary: '[PÚBLICO] Salud de Render y ping a Supabase (cada 12h)',
+    summary: '[PÚBLICO] Salud de Render, memoria RAM y ping a Supabase (cada 12h)',
     description:
-      'Mantiene activo Render, consulta Supabase cada 12h y limita el abuso a 6 req/min por IP.',
+      'Mantiene activo Render, reporta consumo real de memoria RSS en MB, consulta Supabase cada 12h y limita el abuso a 6 req/min por IP.',
   })
   async healthCheck() {
     switch (process.env.ENABLE_HEALTH_CHECK) {
@@ -78,10 +79,23 @@ export class AppController {
     }
 
     const dbHealth = await this.appService.checkDatabaseHealth();
+
     if (!dbHealth.connected) {
-      throw new ServiceUnavailableException(
-        'Base de datos PostgreSQL (Supabase) no disponible.',
-      );
+      // [v2.8.1 · UPDATE] Respuesta estructurada 503 con telemetría nativa de memoria RAM
+      throw new ServiceUnavailableException({
+        status: 'error',
+        message: 'Base de datos PostgreSQL (Supabase) no disponible.',
+        service: 'HelpDesk_v2',
+        database: 'disconnected',
+        mode: dbHealth.mode,
+        lastDatabaseCheck: dbHealth.lastDatabaseCheck,
+        nextDatabaseCheck: dbHealth.nextDatabaseCheck,
+        // [v2.8.1 · NEW] Consumo real de memoria RAM (RSS) del proceso Node.js en MB
+        memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+        memoryLimitMb: 512,
+        uptime: Math.floor(process.uptime()),
+        timestamp: new Date().toISOString(),
+      });
     }
 
     return {
@@ -91,11 +105,13 @@ export class AppController {
       mode: dbHealth.mode,
       lastDatabaseCheck: dbHealth.lastDatabaseCheck,
       nextDatabaseCheck: dbHealth.nextDatabaseCheck,
+      // [v2.8.1 · NEW] Consumo real de memoria RAM (RSS) del proceso Node.js en MB
+      memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+      memoryLimitMb: 512,
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     };
   }
- 
 
   // [v2.6 · NEW] Consulta pública de estado de mantenimiento y cierre de registro
   @Public()

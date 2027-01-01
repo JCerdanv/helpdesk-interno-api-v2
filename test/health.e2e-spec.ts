@@ -63,14 +63,21 @@ describe('Health Check E2E (GET /api/health)', () => {
       .expect(200);
 
     expect(res.headers['cache-control']).toContain('no-store');
+
+
     expect(res.body).toMatchObject({
       status: 'ok',
       service: 'HelpDesk_v2',
       database: 'connected',
       mode: 'live',
+      // [v2.8.1 · NEW] Verifica telemetría nativa de memoria RSS y tope de 512 MB
+      memoryLimitMb: 512,
     });
+    expect(typeof res.body.memoryMb).toBe('number');
+    expect(res.body.memoryMb).toBeGreaterThan(0);
     expect(res.body.lastDatabaseCheck).toBeTruthy();
     expect(res.body.nextDatabaseCheck).toBeTruthy();
+
   });
 
 

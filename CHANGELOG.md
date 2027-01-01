@@ -7,6 +7,11 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com) y este
 
 ## - 2027-01-01
 
+### ✨ Agregado (Added)
+- **Telemetría Nativa de Memoria en Salud (`GET /api/health`):** Incorporación de `memoryMb` (`process.memoryUsage().rss`) y `memoryLimitMb` (`512`) en la respuesta del *Health Check* para auditar el consumo real de RAM en Render sin dependencias externas ni costo adicional.
+
+## - 2027-01-01
+
 ### ⚡ Rendimiento y Optimización (Performance)
 - **Resiliencia de Pool y Soporte Supabase Pooler (`src/prisma/db.ts`):** Inyección automática de límites estrictos (`connection_limit=5`, `pool_timeout=5`, `connect_timeout=5`) y soporte para el **Transaction Pooler de Supabase (puerto `6543`)** con `?pgbouncer=true` en producción.
 - **Caché de Sensor Seed y `@Cron` Inteligente (`AppService` · `NotificationsService`):** Caché en memoria de **15 segundos** en `GET /api/swagger-ux` (reduciendo >95% las lecturas repetitivas), filtrado directo de `lastSeenAt` en SQL para `GET /api/users/online` y salida temprana en `0 ms` para el `@Cron` (`hasPendingScheduledBroadcasts`) cuando no hay comunicados programados activos.
