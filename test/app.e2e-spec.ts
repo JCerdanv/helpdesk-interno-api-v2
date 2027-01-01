@@ -4,35 +4,30 @@ import request from 'supertest';
 import { vi } from 'vitest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
-import { AppController } from './../src/app.controller.js';
+import { PrismaService } from './../src/prisma/prisma.service.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeEach(async () => {
     process.env.JWT_SECRET ??= 'test-secret-of-at-least-thirty-two-bytes';
+    // [v2.7.0 · UPDATE] Habilita /api/health antes de inicializar el contenedor NestJS
+    process.env.ENABLE_HEALTH_CHECK = 'true';
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
 
-    // [v2.7.0 · UPDATE] Simula respuesta saludable de healthCheck (live -> cached) sin depender de Supabase en CI
-    const appController = moduleFixture.get(AppController);
-    let callCount = 0;
-    const nowIso = new Date().toISOString();
-    const nextIso = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
-
-    vi.spyOn(appController, 'healthCheck').mockImplementation((async () => {
-      callCount += 1;
-      return {
-        status: 'ok',
-        service: 'HelpDesk_v2',
-        database: 'connected',
-        mode: callCount === 1 ? 'live' : 'cached',
-        lastDatabaseCheck: nowIso,
-        nextDatabaseCheck: nextIso,
-        timestamp: nowIso,
-      };
-    }) as never);
+    // [v2.7.0 · UPDATE] Simula respuesta saludable de PostgreSQL en cualquier consulta raw/ORM de PrismaService
+    const prisma = moduleFixture.get(PrismaService);
+    const clientProxy = prisma.client as unknown as Record<string, unknown>;
+    for (const method of ['executeRaw', '$queryRaw', '$queryRawUnsafe', '$executeRawUnsafe']) {
+      if (typeof clientProxy[method] === 'function') {
+        vi.spyOn(clientProxy as Record<string, (...args: unknown[]) => unknown>, method).mockResolvedValue([
+          { '?column?': 1 },
+        ]);
+      }
+    }
 
     app = moduleFixture.createNestApplication();
 
@@ -51,8 +46,6 @@ describe('AppController (e2e)', () => {
 
   // [v2.7 · NEW] Valida auditoría live -> cached (12h) y bloqueo anti-abuso 429 (>6 req/min) en /api/health
   it('/api/health (GET) audita live -> cached y bloquea saturación con 429', async () => {
-    process.env.ENABLE_HEALTH_CHECK = 'true';
-
     // 1ra petición a /api/health: consulta inicial (mode: 'live')
     const first = await request(app.getHttpServer())
       .get('/api/health')
