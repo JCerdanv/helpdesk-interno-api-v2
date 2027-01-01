@@ -8,13 +8,17 @@ import {
   Patch,
   ServiceUnavailableException,
 } from '@nestjs/common';
+
 import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+// [v2.7 · NEW] Importación de Throttle para limitar abuso en ruta pública de salud
+import { Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsOptional, IsString } from 'class-validator';
+
 import {
   CurrentUser,
   type AuthenticatedUser,
@@ -56,9 +60,15 @@ export class AppController {
     return this.appService.getHello();
   }
 
-  // [v2.6 · NEW] Endpoint de monitoreo (GET /api/health) con consulta real a Supabase
+  // [v2.7 · UPDATE] Endpoint de monitoreo público (6 req/min por IP) con auditoría de ping a Supabase cada 12h
   @Public()
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Get('health')
+  @ApiOperation({
+    summary: '[PÚBLICO] Salud de Render y ping a Supabase (cada 12h)',
+    description:
+      'Mantiene activo Render, consulta Supabase cada 12h y limita el abuso a 6 req/min por IP.',
+  })
   async healthCheck() {
     switch (process.env.ENABLE_HEALTH_CHECK) {
       case 'true':
@@ -67,8 +77,8 @@ export class AppController {
         throw new NotFoundException('El endpoint de salud está deshabilitado.');
     }
 
-    const dbConnected = await this.appService.checkDatabaseHealth();
-    if (!dbConnected) {
+    const dbHealth = await this.appService.checkDatabaseHealth();
+    if (!dbHealth.connected) {
       throw new ServiceUnavailableException(
         'Base de datos PostgreSQL (Supabase) no disponible.',
       );
@@ -78,10 +88,14 @@ export class AppController {
       status: 'ok',
       service: 'HelpDesk_v2',
       database: 'connected',
+      mode: dbHealth.mode,
+      lastDatabaseCheck: dbHealth.lastDatabaseCheck,
+      nextDatabaseCheck: dbHealth.nextDatabaseCheck,
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     };
   }
+ 
 
   // [v2.6 · NEW] Consulta pública de estado de mantenimiento y cierre de registro
   @Public()

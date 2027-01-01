@@ -1,12 +1,12 @@
 # .github/workflows/ci.yml
-# [v2.6.2 · UPDATE] Pipeline de Integración Continua (CI) ajustado a pnpm v10 y Node.js 24
+# [v2.7.0 · UPDATE] Pipeline de Integración Continua (CI) ajustado a pnpm v10, Node.js 24 y Health Check v2.7.0
 
-name: CI - Help Desk API v2.6.2
+name: CI - Help Desk API v2.7.0
 
-# [v2.6.2 · UPDATE] Se ejecuta en pushes y Pull Requests hacia main y ramas release/*
+# [v2.7.0 · UPDATE] Se ejecuta en pushes y Pull Requests hacia main, release/* y feat/*
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'feat/**']
   pull_request:
     branches: [main]
 
@@ -19,7 +19,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # [v2.6.2 · UPDATE] Configura pnpm v10 (evita error 'packages field missing or empty' con pnpm-workspace.yaml)
+      # Configura pnpm v10 (evita error 'packages field missing or empty' con pnpm-workspace.yaml)
       - name: Setup pnpm 10
         uses: pnpm/action-setup@v4
         with:
@@ -52,10 +52,11 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost:5432/helpdesk_test
         run: pnpm test
 
-      # [v2.6.2 · NEW] Ejecuta pruebas End-to-End con Supertest en modo aislado
+      # [v2.7.0 · UPDATE] Ejecuta pruebas End-to-End con Supertest en modo aislado
       - name: Run E2E Tests (Supertest)
         env:
           NODE_ENV: test
           JWT_SECRET: ci-test-secret-key-at-least-thirty-two-bytes-long
           DATABASE_URL: postgresql://test:test@localhost:5432/helpdesk_test
+          ENABLE_HEALTH_CHECK: 'true'
         run: pnpm run test:e2e

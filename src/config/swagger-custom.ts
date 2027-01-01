@@ -1629,7 +1629,7 @@ export const swaggerCustomJsStr = /* js */ `
             deltaText.innerText = 'Sin cambios en el último minuto';
           }
         } else {
-          deltaText.innerText = 'Monitoreo ejecutivo activo (cada 60s)';
+          deltaText.innerText = 'Monitoreo ejecutivo activo (cada 30s)';
         }
 
         previousOnlineMap = currentMap;
@@ -1742,7 +1742,11 @@ export const swaggerCustomJsStr = /* js */ `
     pill.title = 'Clic para actualizar ahora';
     pill.addEventListener('click', refreshOnlinePresence);
 
-    setInterval(refreshOnlinePresence, 60_000);
+
+    // setInterval(refreshOnlinePresence, 60_000);
+    // [v2.7.0 · UPDATE] Refresco de presencia y mensajes ADMIN cada 30 segundos
+    setInterval(refreshOnlinePresence, 30_000);
+
 
 
     // review: v2.1 · Heartbeat condicionado al tiempo de inactividad por rol definido en .env
@@ -1872,6 +1876,123 @@ export const swaggerCustomJsStr = /* js */ `
 
     // [2.6.1 · NEW] Estado de minimizado y firma de notificaciones para auto-expansión (AGENTE / EMPLEADO)
     let isOpsMinimized = false;
+
+
+
+    // [v2.7.0 · NEW] Suscripción en tiempo real SSE + Fallback automático a polling (30s)
+    let notifEventSource = null;
+    let notifStreamUserId = null;
+    let opsFallbackTimer = null;
+    let sseReconnectTimer = null;
+
+    function stopOpsFallbackPolling() {
+      if (opsFallbackTimer) {
+        clearInterval(opsFallbackTimer);
+        opsFallbackTimer = null;
+      }
+    }
+
+    function startOpsFallbackPolling() {
+      if (opsFallbackTimer) return;
+      opsFallbackTimer = setInterval(refreshOperationalPanel, 30_000);
+    }
+
+    function closeNotificationStream() {
+      if (sseReconnectTimer) {
+        clearTimeout(sseReconnectTimer);
+        sseReconnectTimer = null;
+      }
+      if (notifEventSource) {
+        try {
+          notifEventSource.close();
+        } catch {
+          // Ignorar cierre previo
+        }
+        notifEventSource = null;
+      }
+      notifStreamUserId = null;
+    }
+
+    async function ensureNotificationStream(active) {
+      if (!swaggerUxEnabled || !active || !active.token) {
+        closeNotificationStream();
+        stopOpsFallbackPolling();
+        return;
+      }
+
+      if (typeof window.EventSource !== 'function') {
+        startOpsFallbackPolling();
+        return;
+      }
+
+      if (
+        notifEventSource &&
+        notifStreamUserId === active.userId &&
+        notifEventSource.readyState !== EventSource.CLOSED
+      ) {
+        return;
+      }
+
+      closeNotificationStream();
+
+      try {
+        // const res = await fetch('/api/auth/stream-token', {
+        const res = await originalFetch('/api/auth/stream-token', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + active.token },
+        });
+        if (!res.ok) {
+          startOpsFallbackPolling();
+          return;
+        }
+        const data = await res.json();
+        if (!data || !data.streamToken) {
+          startOpsFallbackPolling();
+          return;
+        }
+
+        const es = new EventSource(
+          '/api/notifications/stream?streamToken=' +
+            encodeURIComponent(data.streamToken),
+        );
+        notifEventSource = es;
+        notifStreamUserId = active.userId;
+
+        es.onopen = () => {
+          // Túnel SSE activo: apaga polling repetitivo para ahorrar tráfico HTTP
+          stopOpsFallbackPolling();
+        };
+
+        es.addEventListener('notification', () => {
+          // Alerta recibida en tiempo real (<100 ms): refresca bandeja al instante
+          refreshOperationalPanel();
+          if (typeof refreshOnlinePresence === 'function') {
+            refreshOnlinePresence();
+          }
+        });
+
+        es.onerror = () => {
+          // Proxy o red cortó SSE: activa polling de respaldo y programa reconexión
+          closeNotificationStream();
+          startOpsFallbackPolling();
+          sseReconnectTimer = setTimeout(() => {
+            const current = getActiveSession();
+            if (current && swaggerUxEnabled) {
+              ensureNotificationStream(current);
+            }
+          }, 15_000);
+        };
+      } catch {
+        startOpsFallbackPolling();
+      }
+    }
+
+
+
+
+
+
+
     let lastNotifIdsSignature = '';
 
     const PRIORITY_RANK = { URGENTE: 1, ALTA: 2, MEDIA: 3, BAJA: 4 };
@@ -1912,17 +2033,32 @@ export const swaggerCustomJsStr = /* js */ `
       }, 1600);
     }
 
+    
+
     async function refreshOperationalPanel() {
       const active = getActiveSession();
-      switch (true) {
-        case !swaggerUxEnabled || !active || active.role === 'ADMIN':
-          pill.style.display = 'none';
-          isOpsMinimized = false;
-          lastNotifIdsSignature = '';
-          return;
-        default:
-          break;
-      }
+
+
+
+      // [v2.7.0 · UPDATE] Habilita Bandeja Operativa también para ADMIN (posicionada arriba de Personal en línea)
+      
+         switch (true) {
+          case !swaggerUxEnabled || !active:
+            pill.style.display = 'none';
+            isOpsMinimized = false;
+            lastNotifIdsSignature = '';
+            closeNotificationStream();
+            stopOpsFallbackPolling();
+            return;
+          default:
+            if (!localStorage.getItem('helpdesk_ops_pill_pos')) {
+              pill.style.bottom = active.role === 'ADMIN' ? '165px' : '18px';
+            }
+            void ensureNotificationStream(active);
+            break;
+        }
+
+
 
       try {
         const tasksUrl =
@@ -1985,10 +2121,18 @@ export const swaggerCustomJsStr = /* js */ `
           ';';
 
         const leftTitle = document.createElement('span');
+
+
+
+        // [v2.7.0 · UPDATE] Título adaptado a ADMIN, AGENTE y EMPLEADO
         leftTitle.textContent =
-          active.role === 'AGENTE'
+          active.role === 'ADMIN'
+            ? '🛠️ Supervisión Global (' + pendingTasks.length + ' pendientes)'
+            : active.role === 'AGENTE'
             ? '🛠️ Bandeja Operativa (' + pendingTasks.length + ' pendientes)'
             : '📋 Mis Tickets Activos (' + pendingTasks.length + ')';
+
+
 
         const rightControls = document.createElement('span');
         rightControls.style.cssText = 'display:flex;align-items:center;gap:6px;';
@@ -2101,6 +2245,8 @@ export const swaggerCustomJsStr = /* js */ `
           notifHeader.appendChild(markAllBtn);
           bodyContainer.appendChild(notifHeader);
 
+
+
           // [BLOQUE UI-A] Renderiza cada notificación pendiente con botón "✅ Enterado" (blindado contra XSS)
           unreadNotifs.slice(0, 3).forEach((n) => {
             const item = document.createElement('div');
@@ -2149,12 +2295,20 @@ export const swaggerCustomJsStr = /* js */ `
       } catch {}
     }
 
-    setInterval(refreshOperationalPanel, 30_000);
+    // setInterval(refreshOperationalPanel, 30_000);
+
+
+    // [v2.7.0 · UPDATE] Inicia con polling de respaldo (30s) y lo apaga automáticamente en cuanto SSE conecta
+    startOpsFallbackPolling();
+
+    // [v2.7.0 · UPDATE] No ocultar la bandeja operativa cuando el rol activo es ADMIN y cerrar SSE al salir
     setInterval(() => {
       const active = getActiveSession();
       switch (true) {
-        case !swaggerUxEnabled || !active || active.role === 'ADMIN':
+        case !swaggerUxEnabled || !active:
           if (pill.style.display !== 'none') pill.style.display = 'none';
+          closeNotificationStream();
+          stopOpsFallbackPolling();
           break;
         case pill.style.display === 'none':
           refreshOperationalPanel();
@@ -2163,10 +2317,8 @@ export const swaggerCustomJsStr = /* js */ `
           break;
       }
     }, 1500);
+
   }
-
-
-
 
 
 
@@ -3426,13 +3578,17 @@ export const swaggerCustomJsStr = /* js */ `
 
         container.innerHTML = '';
 
+
         // [v2.5] 1. Resumen por flujo direccional (con filtro defensivo)
+        // [v2.7.0 · UPDATE] Añade flujo ascendente EMPLEADO -> ADMIN/AGENTE a la matriz y PDF
         const flowsList = [
           f.ADMIN_TO_AGENTE,
           f.ADMIN_TO_EMPLEADO,
           f.AGENTE_TO_EMPLEADO,
+          f.EMPLEADO_TO_SOPORTE,
           f.OTROS_SISTEMA,
         ].filter(Boolean);
+
 
         flowsList.forEach((item) => {
           const row = document.createElement('div');

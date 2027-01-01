@@ -38,12 +38,25 @@ describe('AppController', () => {
     showResponsesSpec: true,
   };
 
+
   beforeEach(async () => {
-    checkDatabaseHealth = vi.fn().mockResolvedValue(true);
+
+    // [v2.7 · UPDATE] Mock alineado con DatabaseHealthResult (ping cada 12h)
+    checkDatabaseHealth = vi.fn().mockResolvedValue({
+      connected: true,
+      mode: 'live',
+      lastDatabaseCheck: '2026-12-31T19:00:00.000Z',
+      nextDatabaseCheck: '2027-01-01T07:00:00.000Z',
+
+
+    });
     getUserSwaggerSections = vi.fn().mockResolvedValue(defaultSections);
+    // [v2.7 · UPDATE] Inicializa el mock antes de pasarlo al módulo de pruebas
     updateUserSwaggerSections = vi.fn();
 
     const app: TestingModule = await Test.createTestingModule({
+
+    
       controllers: [AppController],
       providers: [
         {
@@ -51,7 +64,7 @@ describe('AppController', () => {
           useValue: {
             getHello: vi
               .fn()
-              .mockReturnValue('Help Desk Interno API v2.6.2 operativa'),
+              .mockReturnValue('Help Desk Interno API v2.7.0 operativa'),
             checkDatabaseHealth,
             getAccessControl: vi.fn().mockResolvedValue({
               maintenanceMode: false,
@@ -72,11 +85,14 @@ describe('AppController', () => {
 
     appController = app.get<AppController>(AppController);
   });
+  
+
 
   describe('root', () => {
-    it('should return "Help Desk Interno API v2.6.2 operativa"', () => {
-      expect(appController.getHello()).toBe(
-        'Help Desk Interno API v2.6.2 operativa',
+    // [v2.7 · UPDATE] Actualiza descripción del test unitario a v2.7.0
+    it('should return "Help Desk Interno API v2.7.0 operativa"', () => {
+      expect(appController.getHello()).toBe(          
+        'Help Desk Interno API v2.7.0 operativa',
       );
     });
   });
@@ -90,27 +106,47 @@ describe('AppController', () => {
       );
     });
 
+    
+
     it('debe devolver estado ok cuando ENABLE_HEALTH_CHECK=true y la BD responde', async () => {
       process.env.ENABLE_HEALTH_CHECK = 'true';
-      checkDatabaseHealth.mockResolvedValueOnce(true);
+      // [v2.7 · UPDATE] Simula respuesta auditada en vivo o caché de 12h
+      checkDatabaseHealth.mockResolvedValueOnce({
+        connected: true,
+        mode: 'live',
+        lastDatabaseCheck: '2026-12-31T19:00:00.000Z',
+        nextDatabaseCheck: '2027-01-01T07:00:00.000Z',
+      });
 
       const res = await appController.healthCheck();
 
       expect(res.status).toBe('ok');
       expect(res.service).toBe('HelpDesk_v2');
       expect(res.database).toBe('connected');
+      expect(res.mode).toBe('live');
+      expect(res.lastDatabaseCheck).toBe('2026-12-31T19:00:00.000Z');
+      expect(res.nextDatabaseCheck).toBe('2027-01-01T07:00:00.000Z');
       expect(checkDatabaseHealth).toHaveBeenCalledTimes(1);
     });
 
     it('debe lanzar ServiceUnavailableException si falla la conexión con Supabase', async () => {
       process.env.ENABLE_HEALTH_CHECK = 'true';
-      checkDatabaseHealth.mockResolvedValueOnce(false);
+      // [v2.7 · UPDATE] Simula fallo de conexión devolviendo connected: false
+      checkDatabaseHealth.mockResolvedValueOnce({
+        connected: false,
+        mode: 'live',
+        lastDatabaseCheck: null,
+        nextDatabaseCheck: null,
+      });
 
       await expect(appController.healthCheck()).rejects.toThrow(
         ServiceUnavailableException,
       );
     });
   });
+
+
+
 
   describe('swagger-ux/sections (autenticado en PostgreSQL)', () => {
     it('debe exigir autenticación (sin @Public) y permitir cualquier rol autenticado (sin @Roles restrictivo)', () => {

@@ -14,6 +14,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 // [v2.6.2 · NEW] Generador de identificador temporal para inserción atómica con autoincrement()
 import { randomUUID } from 'node:crypto';
 
+// [v2.7.0 · NEW] Emisor de eventos internos para notificaciones en tiempo real (SSE)
+import { EventEmitter2 } from '@nestjs/event-emitter';
+
 
 export type NotificationEventType =
   | 'TICKET_CREATED'
@@ -34,8 +37,16 @@ export interface DispatchNotificationPayload {
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   private readonly transporter: Transporter | null = null;
+    
+    
+  constructor(
+    private readonly prisma: PrismaService,
+    // [v2.7.0 · NEW] 
+    private readonly eventEmitter: EventEmitter2,
+  
 
-  constructor(private readonly prisma: PrismaService) {
+
+    ) {
     // [BLOQUE 1] Inicializa transporte SMTP compatible con Ethereal, Mailtrap, Resend o Gmail
     const host = process.env['SMTP_HOST']?.trim();
     const port = Number(process.env['SMTP_PORT'] ?? 587);
@@ -89,6 +100,17 @@ export class NotificationsService {
         title: payload.title,
         message: payload.message,
       });
+
+      // [v2.7.0 · NEW] Empuja evento instantáneo al stream SSE del destinatario
+      this.eventEmitter.emit('notification.created', {
+        userId: payload.userId,
+        ticketId: payload.ticketId ?? null,
+        type: payload.type,
+        title: payload.title,
+        message: payload.message,
+        createdAt: new Date().toISOString(),
+      });
+
 
       if (payload.sendEmail !== false) {
         const recipient = await this.prisma.orm.public.User.select(
@@ -1017,7 +1039,17 @@ export class NotificationsService {
     const userMap = new Map(users.map((u) => [u.id, u]));
     const ticketMap = new Map(allTickets.map((t) => [t.id, t]));
 
-    type FlowKey = 'ADMIN_TO_AGENTE' | 'ADMIN_TO_EMPLEADO' | 'AGENTE_TO_EMPLEADO' | 'OTROS_SISTEMA';
+
+
+
+    // [v2.7.0 · UPDATE] Incluye canal ascendente EMPLEADO -> ADMIN/AGENTE en la auditoría direccional
+    type FlowKey =
+      | 'ADMIN_TO_AGENTE'
+      | 'ADMIN_TO_EMPLEADO'
+      | 'AGENTE_TO_EMPLEADO'
+      | 'EMPLEADO_TO_SOPORTE'
+      | 'OTROS_SISTEMA';
+
     const flows: Record<
       FlowKey,
       { label: string; total: number; read: number; unread: number; readRate: number }
@@ -1043,6 +1075,13 @@ export class NotificationsService {
         unread: 0,
         readRate: 100,
       },
+      EMPLEADO_TO_SOPORTE: {
+        label: 'EMPLEADO ➔ ADMIN / AGENTE (Consultas directas y seguimiento)',
+        total: 0,
+        read: 0,
+        unread: 0,
+        readRate: 100,
+      },
       OTROS_SISTEMA: {
         label: 'SISTEMA / AUTOMÁTICAS (Eventos de ciclo de vida)',
         total: 0,
@@ -1051,6 +1090,9 @@ export class NotificationsService {
         readRate: 100,
       },
     };
+
+
+
 
     const unreadByUser = new Map<
       string,
@@ -1070,6 +1112,10 @@ export class NotificationsService {
           senderRole = userMap.get(linkedTicket.creatorId)?.role ?? 'ADMIN';
         }
       }
+      
+
+
+
       if (!senderRole) {
         if (
           n.title.startsWith('[ADMIN ·') ||
@@ -1081,9 +1127,11 @@ export class NotificationsService {
           n.title.startsWith('📢 [ACTUALIZADO · AGENTE')
         ) {
           senderRole = 'AGENTE';
+        } else if (n.title.startsWith('[EMPLEADO ·')) {
+          // [v2.7.0 · NEW] Reconoce mensajes directos enviados por EMPLEADO
+          senderRole = 'EMPLEADO';
         }
       }
-
 
       let flowKey: FlowKey = 'OTROS_SISTEMA';
       if (senderRole === 'ADMIN' && receiverRole === 'AGENTE') {
@@ -1092,7 +1140,14 @@ export class NotificationsService {
         flowKey = 'ADMIN_TO_EMPLEADO';
       } else if (senderRole === 'AGENTE' && receiverRole === 'EMPLEADO') {
         flowKey = 'AGENTE_TO_EMPLEADO';
+      } else if (
+        senderRole === 'EMPLEADO' &&
+        (receiverRole === 'ADMIN' || receiverRole === 'AGENTE')
+      ) {
+        flowKey = 'EMPLEADO_TO_SOPORTE';
       }
+
+
 
       flows[flowKey].total++;
       if (n.isRead) {
@@ -1109,6 +1164,7 @@ export class NotificationsService {
         unreadByUser.set(n.userId, currentLag);
       }
     }
+
 
     // [v2.5] Calcula porcentaje de efectividad por cada canal direccional
     (Object.keys(flows) as FlowKey[]).forEach((k) => {
@@ -1166,6 +1222,19 @@ export class NotificationsService {
           'Reforzar recordatorios directos vinculados al ticketId y validar entrega SMTP cuando el colaborador no responda en Swagger.',
       });
     }
+
+
+    // [v2.7.0 · NEW] Correctivo si los mensajes ascendentes de EMPLEADO tienen baja tasa de lectura por soporte
+    if (flows.EMPLEADO_TO_SOPORTE.total > 0 && flows.EMPLEADO_TO_SOPORTE.readRate < 80) {
+      correctives.push({
+        channel: 'EMPLEADO ➔ ADMIN / AGENTE',
+        severity: 'MEDIA',
+        finding: `Atención a consultas directas de colaboradores en ${flows.EMPLEADO_TO_SOPORTE.readRate}% (${flows.EMPLEADO_TO_SOPORTE.unread} sin leer).`,
+        action:
+          'Revisar la pastilla de alertas en vivo durante el turno para dar acuse de recibo rápido a solicitudes internas.',
+      });
+    }
+
 
     if (correctives.length === 0) {
       correctives.push({

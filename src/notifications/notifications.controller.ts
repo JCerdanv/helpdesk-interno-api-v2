@@ -1,16 +1,26 @@
 // src/notifications/notifications.controller.ts
 
-// [v2.6.2 · UPDATE] Eliminados UseGuards, JwtAuthGuard y RolesGuard redundantes (ya registrados globalmente en AppModule)
+// [v2.7.0 · NEW] Dependencias para Server-Sent Events (SSE) en tiempo real
 import {
   Body,
   Controller,
   Get,
+  MessageEvent,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
   Query,
+  Sse,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { from, fromEvent, Observable } from 'rxjs';
+import { filter, map, switchMap } from 'rxjs/operators';
+import { AuthService } from '../auth/auth.service.js';
+import { Public } from '../common/decorators/public.decorator.js';
+
+// [v2.6.2 · UPDATE] Eliminados UseGuards, JwtAuthGuard y RolesGuard redundantes (ya registrados globalmente en AppModule)
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -44,15 +54,25 @@ class ListNotificationsQueryDto {
 @Controller('notifications')
 export class NotificationsController {
 
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(   
+    private readonly notificationsService: NotificationsService,
+    // [v2.7.0 · NEW]
+    private readonly eventEmitter: EventEmitter2,
+    private readonly authService: AuthService,
+  ) {}
+
 
   // [BLOQUE 1] Envío individual de aviso directo a un usuario específico
+  // [v2.7.0 · UPDATE] Habilita envío directo simétrico para ADMIN, AGENTE y EMPLEADO
   @Post('send')
-  @Roles('ADMIN', 'AGENTE')
+  //@Roles('ADMIN', 'AGENTE')
   @ApiOperation({
-    summary: '[ADMIN, AGENTE] Enviar recordatorio o alerta directa',
+    // summary: '[ADMIN, AGENTE] Enviar recordatorio o alerta directa',
+    // description:
+    //  'Permite al administrador o agente enviar un mensaje directo persistente (y correo si está configurado) a cualquier usuario activo.',
+    summary: '[AUTENTICADO] Enviar recordatorio, consulta rápida o alerta directa',
     description:
-      'Permite al administrador o agente enviar un mensaje directo persistente (y correo si está configurado) a cualquier usuario activo.',
+      'Permite a cualquier usuario autenticado (ADMIN, AGENTE o EMPLEADO) enviar un mensaje directo persistente a otro usuario activo.',
   })
   sendDirectNotification(
     @Body() dto: SendNotificationDto,
@@ -195,4 +215,44 @@ export class NotificationsController {
   markAllAsRead(@CurrentUser() user: AuthenticatedUser) {
     return this.notificationsService.markAllAsRead(user.id);
   }
+
+
+
+  // [BLOQUE 7] Canal SSE en tiempo real autenticado por ticket efímero (?streamToken=...)
+  // [v2.7.0 · NEW] Canal SSE en tiempo real autenticado por ticket efímero (?streamToken=...)
+  @Public()
+  @Sse('stream')
+  @ApiOperation({
+    summary: '[SSE] Suscripción en tiempo real a alertas y notificaciones del usuario',
+  })
+  streamNotifications(
+    @Query('streamToken') streamToken?: string,
+  ): Observable<MessageEvent> {
+    if (!streamToken) {
+      throw new UnauthorizedException('Parámetro streamToken requerido.');
+    }
+
+    return from(this.authService.verifyStreamToken(streamToken)).pipe(
+      switchMap((verifiedUserId) =>
+        fromEvent<{
+          userId: string;
+          ticketId: string | null;
+          type: string;
+          title: string;
+          message: string;
+          createdAt: string;
+        }>(this.eventEmitter, 'notification.created').pipe(
+          filter((event) => event.userId === verifiedUserId),
+          map(
+            (event): MessageEvent => ({
+              type: 'notification',
+              data: event,
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
+
 }
