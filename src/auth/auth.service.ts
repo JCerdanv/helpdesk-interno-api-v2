@@ -431,4 +431,79 @@ export class AuthService {
         'Todas las sesiones activas fueron revocadas correctamente en todos los dispositivos.',
     };
   }
+
+
+
+
+  // [v2.7.0 · NEW] Emite un token efímero de 60s exclusivo para abrir el stream SSE sin exponer el accessToken principal
+
+  // EventSource nativo del navegador no permite enviar la cabecera 
+  // Authorization: Bearer, crearemos un token efímero firmado con 
+  // propósito 'sse-stream' válido por 60 segundos y verificado contra
+  //  tokenVersion.
+
+
+  createStreamToken(user: {
+    id: string;
+    ecorreo: string;
+    role: 'ADMIN' | 'AGENTE' | 'EMPLEADO';
+    tokenVersion: number;
+  }) {
+    const streamToken = this.jwtService.sign(
+      {
+        sub: user.id,
+        email: user.ecorreo,
+        role: user.role,
+        tokenVersion: user.tokenVersion,
+        purpose: 'sse-stream',
+      },
+    { expiresIn: '60s' },
+  );
+  return { streamToken, expiresInSeconds: 60 };
+}
+
+
+
+  // [v2.7.0 · NEW] Valida el token efímero del stream SSE verificando vigencia, propósito y tokenVersion activo
+  async verifyStreamToken(streamToken: string): Promise<string> {
+    if (!streamToken?.trim()) {
+      throw new UnauthorizedException('Token de stream SSE requerido.');
+    }
+
+    let payload: {
+      sub: string;
+      tokenVersion: number;
+      purpose?: string;
+    };
+
+    try {
+      payload = this.jwtService.verify(streamToken);
+    } catch {
+      throw new UnauthorizedException('Token de stream SSE inválido o expirado.');
+    }
+
+    if (payload.purpose !== 'sse-stream' || !payload.sub) {
+      throw new UnauthorizedException('Propósito de token inválido para SSE.');
+    }
+
+    const dbUser = await this.prisma.orm.public.User.select(
+      'id',
+      'isActive',
+      'deletedAt',
+      'tokenVersion',
+    )
+      .where({ id: payload.sub })
+      .first();
+
+    if (
+      !dbUser ||
+      dbUser.deletedAt !== null ||
+      !dbUser.isActive ||
+      dbUser.tokenVersion !== payload.tokenVersion
+    ) {
+      throw new UnauthorizedException('Sesión revocada o usuario inactivo.');
+    }
+
+    return dbUser.id;
+  }
 }

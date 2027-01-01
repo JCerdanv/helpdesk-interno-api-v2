@@ -1,8 +1,16 @@
-# Help Desk Interno API v2.6.2
+# Help Desk Interno API v2.7.0
+
+---
 
 API REST escalable construida con **NestJS 12**, **TypeScript**, **Prisma ORM** y **PostgreSQL (Supabase)** para la gestión integral de tickets de soporte técnico, coordinación interna, trazabilidad histórica, métricas SLA/CSAT, comunicados masivos, control de acceso en base de datos y experiencia UX personalizada por usuario en Swagger UI.
 
 ---
+
+## Novedades de la versión v2.7.0
+
+* **Monitoreo Inteligente Render + Supabase (`GET /api/health`):** Mantiene activo el contenedor en Render cada 10 minutos mientras ejecuta una consulta real a PostgreSQL (Supabase) cada **12 horas** mediante caché en memoria (`mode: 'live' | 'cached'`) y bloqueo de peticiones simultáneas (`inFlightCheck`).
+* **Protección Anti-Abuso en Salud Pública (`@Throttle`):** Limita `GET /api/health` a **6 peticiones por minuto por IP** (`HTTP 429`), evitando saturación manual o automatizada sin bloquear los *pings* legítimos de UptimeRobot.
+* **Auditoría Temporal en Respuesta Health:** Expone `mode`, `lastDatabaseCheck` y `nextDatabaseCheck` en formato ISO 8601 para auditar en vivo el estado de conexión con Supabase.
 
 ## Novedades de la versión v2.6.2
 
@@ -204,22 +212,26 @@ El esquema relacional está gestionado mediante contrato tipado (`src/prisma/con
    pnpm run start:dev
    ```
    * **API Base:** `http://localhost:3000/api`
-   * **Swagger UI Interactivo (`UX v2.6.2`):** `http://localhost:3000/api/docs`
-   * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` para monitoreo continuo con verificación activa de conexión a PostgreSQL)*
+   * **Swagger UI Interactivo (`UX v2.7.0`):** `http://localhost:3000/api/docs`
+   * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` con ping real a Supabase cada 12h)*
+
 
 ### Monitoreo de Disponibilidad (`GET /api/health`)
 
-El servidor expone un endpoint público y ligero (`@Public()`) diseñado para servicios de monitoreo externo (como **UptimeRobot**) que mantiene activo tanto el contenedor en entornos *cloud* (Render) como la base de datos en **Supabase** mediante una lectura mínima (`SELECT id FROM categories LIMIT 1`):
+El servidor expone un endpoint público (`@Public()`) protegido con límite de tasa (`6 req/min` por IP) diseñado para servicios de monitoreo externo (como **UptimeRobot** cada 10 min) que mantiene activo el contenedor en *cloud* (Render) y consulta la base de datos en **Supabase** cada **12 horas** mediante una lectura mínima (`SELECT id FROM categories LIMIT 1`):
 
-* **Activación:** Requiere `ENABLE_HEALTH_CHECK=true` en el entorno (devuelve `404 Not Found` si está deshabilitado, o `503 Service Unavailable` si PostgreSQL no responde).
+* **Activación:** Requiere `ENABLE_HEALTH_CHECK=true` en el entorno (devuelve `404 Not Found` si está deshabilitado, `429 Too Many Requests` si excede 6 req/min por IP, o `503 Service Unavailable` si PostgreSQL no responde).
 * **Respuesta (`200 OK`):**
   ```json
   {
     "status": "ok",
     "service": "HelpDesk_v2",
     "database": "connected",
+    "mode": "live",
+    "lastDatabaseCheck": "2026-12-31T19:00:00.000Z",
+    "nextDatabaseCheck": "2027-01-01T07:00:00.000Z",
     "uptime": 25,
-    "timestamp": "2026-12-30T05:30:00.000Z"
+    "timestamp": "2026-12-31T19:00:00.000Z"
   }
   ```
 
@@ -311,7 +323,7 @@ flowchart TD
 
 ---
 
-## Canal de Notificaciones, Seguridad HTTP y Swagger UX (`v2.6.2`)
+## Canal de Notificaciones, Seguridad HTTP y Swagger UX (`v2.7.0`)
 
 * **Hardening HTTP y Control de Caché (`v2.5.0` · `src/main.ts`):** Configuración de `trust proxy = 1` para entornos *cloud* (Render), deshabilitación de `X-Powered-By`, validación estricta del encabezado `Host` contra lista blanca en producción (`RENDER_EXTERNAL_HOSTNAME`), CORS restringido sin fallback abierto `*` y cabeceras `Cache-Control: no-store, no-cache, must-revalidate, private` para prevenir *Cache Key Injection* y *Host Header Poisoning*.
 * **Control de Acceso y Modo Mantenimiento en Vivo (`v2.6.0` · `GET/PATCH /api/system/access-control`):** Modal emergente exclusivo para `ADMIN` (**`🛡️ Control Acceso`**) respaldado por la tabla `system_configs` en PostgreSQL y caché en memoria de 10 segundos. Permite cerrar accesos por mantenimiento/auditoría para `AGENTE` y `EMPLEADO` (bloqueando login, refresh y sesiones activas con `503`) y/o cerrar el auto-registro público (`POST /api/auth/register`), mostrando un banner rojo informativo mientras el `ADMIN` conserva acceso total para revertirlo en cualquier momento.
@@ -385,12 +397,13 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 ## Endpoints Principales
 
+
 ### Sistema y Configuración UX (`AppController`)
 
 | Método | Ruta | Acceso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api` | Público | Verifica estado operativo (`Help Desk Interno API v2.6.2 operativa`) |
-| `GET` | `/api/health` | Público | Health check con consulta real a PostgreSQL (si `ENABLE_HEALTH_CHECK=true`) |
+| `GET` | `/api` | Público | Verifica estado operativo (`API Help Desk Interno v2.7`) |
+| `GET` | `/api/health` | Público | Health check (6 req/min por IP) con consulta real a Supabase cada 12h (`mode: live \| cached`) |
 | `GET` | `/api/system/access-control` | Público | Consulta el estado de `maintenanceMode` y `registrationClosed` en `system_configs` |
 | `PATCH` | `/api/system/access-control` | `ADMIN` | Activa/desactiva modo mantenimiento o cierre de registro en PostgreSQL |
 | `GET` | `/api/swagger-ux` | Público | Consulta si las mejoras visuales UX de Swagger están activas e integridad del Seed |
@@ -459,4 +472,4 @@ pnpm run build
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.6.2 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.7.0 — Backend

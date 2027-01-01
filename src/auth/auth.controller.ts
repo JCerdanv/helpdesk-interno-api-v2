@@ -22,6 +22,12 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '../common/decorators/public.decorator.js';
+// [v2.7.0 · NEW] 
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from '../common/decorators/current-user.decorator.js';
+
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
@@ -169,4 +175,17 @@ export class AuthController {
   ) {
     return this.authService.getProfile(request.user.id);
   }
+
+  // [v2.7.0 · NEW] Endpoint protegido para obtener ticket efímero (60s) de conexión SSE
+  @Post('stream-token')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: '[AUTENTICADO] Obtener ticket efímero (60s) para suscripción SSE en tiempo real',
+  })
+  getStreamToken(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.createStreamToken(user);
+  }
+
+
 }

@@ -9,6 +9,8 @@ import { AppModule } from '../src/app.module.js';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
+import { AppService } from '../src/app.service.js'; 
+
 describe('Health Check E2E (GET /api/health)', () => {
   let app: INestApplication;
   let firstCategoryMock: ReturnType<typeof vi.fn>;
@@ -50,7 +52,9 @@ describe('Health Check E2E (GET /api/health)', () => {
     await app.close();
   });
 
-  it('GET /api/health responde 200 OK con database: "connected" y Cache-Control: no-store', async () => {
+
+
+  it('GET /api/health responde 200 OK con database: "connected", mode y Cache-Control: no-store', async () => {
     process.env.ENABLE_HEALTH_CHECK = 'true';
     firstCategoryMock.mockResolvedValueOnce({ id: 'cat-1' });
 
@@ -63,11 +67,18 @@ describe('Health Check E2E (GET /api/health)', () => {
       status: 'ok',
       service: 'HelpDesk_v2',
       database: 'connected',
+      mode: 'live',
     });
+    expect(res.body.lastDatabaseCheck).toBeTruthy();
+    expect(res.body.nextDatabaseCheck).toBeTruthy();
   });
+
+
 
   it('GET /api/health responde 503 Service Unavailable cuando falla PostgreSQL', async () => {
     process.env.ENABLE_HEALTH_CHECK = 'true';
+    // [v2.7 · UPDATE] Reinicia marca de tiempo en caché para forzar consulta real a BD en este test
+    (app.get(AppService) as unknown as { lastSupabasePingAt: number }).lastSupabasePingAt = 0;
     firstCategoryMock.mockRejectedValueOnce(new Error('DB connection lost'));
 
     const res = await request(app.getHttpServer())

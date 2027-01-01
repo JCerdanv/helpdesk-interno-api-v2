@@ -17,10 +17,16 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { UsersModule } from './users/users.module.js';
 
+// [v2.7.0 · NEW] Bus de eventos en memoria para notificaciones en tiempo real (SSE)
+import { EventEmitterModule } from '@nestjs/event-emitter';
+
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
 @Module({
   imports: [
+    // [v2.7.0 · NEW] Habilita emisión desacoplada de eventos hacia el canal SSE
+    EventEmitterModule.forRoot(),
+
     // review: v2.3 · Habilita tareas programadas (@Cron) para cierre automático de comunicados vencidos
     ScheduleModule.forRoot(),
 
@@ -72,5 +78,4 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
   ],
 })
 export class AppModule {}
-
 

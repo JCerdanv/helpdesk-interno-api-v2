@@ -19,8 +19,17 @@ export interface SystemAccessControlState {
   maintenanceMode: boolean;
   registrationClosed: boolean;
   maintenanceMessage: string;
+
   updatedBy: string | null;
   updatedAt: Date | string | null;
+}
+
+// [v2.7 · NEW] Interfaz de respuesta auditada para el chequeo de salud de Supabase cada 12h
+export interface DatabaseHealthResult {
+  connected: boolean;
+  mode: 'live' | 'cached';
+  lastDatabaseCheck: string | null;
+  nextDatabaseCheck: string | null;
 }
 
 @Injectable()
@@ -37,6 +46,11 @@ export class AppService {
     expiresAt: number;
   } | null = null;
   private readonly accessControlTtlMs = 10_000;
+
+  // [v2.7 · NEW] Control en memoria para ping real a Supabase cada 12 horas y bloqueo de peticiones simultáneas
+  private lastSupabasePingAt = 0;
+  private readonly supabasePingIntervalMs = 12 * 60 * 60 * 1000;
+  private inFlightCheck: Promise<DatabaseHealthResult> | null = null;
 
   private parseEnvBool(key: string, fallback = true): boolean {
     const raw = process.env[key];
@@ -56,23 +70,69 @@ export class AppService {
     };
   }
 
-  // [v2.6.2 · UPDATE] Versión actualizada a v2.6.2 en la ruta raíz
+
+
+  // [v2.7 · UPDATE] Versión actualizada a v2.7 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.6.2 operativa';
+    return 'Help Desk Interno API v2.7.0 operativa';
   }
 
-  // [v2.6 · NEW] Consulta real mínima a PostgreSQL (Supabase) para evitar pausa por inactividad de 7 días
-  async checkDatabaseHealth(): Promise<boolean> {
-    try {
-      await this.prisma.orm.public.Category.select('id').first();
-      return true;
-    } catch {
-      return false;
+  // [v2.7 · UPDATE] Consulta real a PostgreSQL (Supabase) cada 12h; responde en modo 'cached' el resto del tiempo
+  async checkDatabaseHealth(): Promise<DatabaseHealthResult> {
+    const now = Date.now();
+
+    if (
+      this.lastSupabasePingAt > 0 &&
+      now - this.lastSupabasePingAt < this.supabasePingIntervalMs
+    ) {
+      return {
+        connected: true,
+        mode: 'cached',
+        lastDatabaseCheck: new Date(this.lastSupabasePingAt).toISOString(),
+        nextDatabaseCheck: new Date(
+          this.lastSupabasePingAt + this.supabasePingIntervalMs,
+        ).toISOString(),
+      };
     }
+
+    if (this.inFlightCheck) {
+      return this.inFlightCheck;
+    }
+
+    this.inFlightCheck = (async (): Promise<DatabaseHealthResult> => {
+      try {
+        await this.prisma.orm.public.Category.select('id').first();
+        const checkedAt = Date.now();
+        this.lastSupabasePingAt = checkedAt;
+        return {
+          connected: true,
+          mode: 'live',
+          lastDatabaseCheck: new Date(checkedAt).toISOString(),
+          nextDatabaseCheck: new Date(
+            checkedAt + this.supabasePingIntervalMs,
+          ).toISOString(),
+        };
+      } catch {
+        return {
+          connected: false,
+          mode: 'live',
+          lastDatabaseCheck:
+            this.lastSupabasePingAt > 0
+              ? new Date(this.lastSupabasePingAt).toISOString()
+              : null,
+          nextDatabaseCheck: null,
+        };
+      } finally {
+        this.inFlightCheck = null;
+      }
+    })();
+
+    return this.inFlightCheck;
   }
 
   // [v2.6 · NEW] Consulta (o inicializa) la configuración global con caché de 10 segundos
   async getAccessControl(): Promise<SystemAccessControlState> {
+  
     const now = Date.now();
     if (this.accessControlCache && this.accessControlCache.expiresAt > now) {
       return this.accessControlCache.data;
@@ -238,6 +298,17 @@ export class AppService {
       enabled: this.swaggerCustomUxEnabled,
     };
   }
+
+  
+  
+    
+
+
+
+
+
+
+
 
   // [v2.6.1 · NEW] Lee preferencias UX personalizadas del usuario autenticado desde PostgreSQL (users.preferences)
   async getUserSwaggerSections(userId: string): Promise<SwaggerSectionsVisibility> {

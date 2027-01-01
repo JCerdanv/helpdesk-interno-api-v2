@@ -14,18 +14,52 @@ describe('AppController (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+
+
     // [v2.6.2 · UPDATE] Alinea prefijo global /api con src/main.ts
     app.setGlobalPrefix('api');
     await app.init();
   });
 
-  // [v2.6.2 · UPDATE] Valida ruta raíz /api y versión v2.6.2
+  // [v2.7 · UPDATE] Valida ruta raíz /api y versión v2.7.0
   it('/api (GET)', () => {
     return request(app.getHttpServer())
       .get('/api')
       .expect(200)
-      .expect('Help Desk Interno API v2.6.2 operativa');
+      .expect('Help Desk Interno API v2.7.0 operativa');
   });
+
+  // [v2.7 · NEW] Valida auditoría live -> cached (12h) y bloqueo anti-abuso 429 (>6 req/min) en /api/health
+  it('/api/health (GET) audita live -> cached y bloquea saturación con 429', async () => {
+    process.env.ENABLE_HEALTH_CHECK = 'true';
+
+    // 1ra petición: consulta real a Supabase (mode: 'live')
+    const first = await request(app.getHttpServer())
+      .get('/api/health')
+      .expect(200);
+
+    expect(first.body).toMatchObject({
+      status: 'ok',
+      service: 'HelpDesk_v2',
+      database: 'connected',
+      mode: 'live',
+    });
+    expect(first.body.lastDatabaseCheck).toBeTruthy();
+    expect(first.body.nextDatabaseCheck).toBeTruthy();
+
+    // 2da a 6ta petición dentro del minuto: responden desde caché (mode: 'cached')
+    for (let i = 2; i <= 6; i++) {
+      const cached = await request(app.getHttpServer())
+        .get('/api/health')
+        .expect(200);
+      expect(cached.body.mode).toBe('cached');
+    }
+
+    // 7ma petición en menos de 60 segundos: bloqueada por @Throttle (6 req/min)
+    await request(app.getHttpServer()).get('/api/health').expect(429);
+  });
+
+
 
   afterEach(async () => {
     await app.close();
