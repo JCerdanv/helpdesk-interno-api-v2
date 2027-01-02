@@ -93,6 +93,59 @@ export class NotificationsService {
       .replace(/'/g, '&#39;');
   }
 
+
+
+
+
+  // [v2.9.0 · NEW] Helper aislado para envío SMTP en comunicados masivos sin re-insertar en BD
+  private async sendBroadcastEmailSafe(
+    recipient: { name: string; ecorreo: string },
+    title: string,
+    message: string,
+  ): Promise<void> {
+    if (!this.transporter) return;
+    const normalizedEmail = recipient.ecorreo.trim().toLowerCase();
+    if (normalizedEmail.endsWith('.local') && !this.isSandboxSmtp()) return;
+
+    try {
+      const from =
+        process.env['SMTP_FROM']?.trim() ||
+        `"Help Desk Interno" <${process.env['SMTP_USER']}>`;
+      await this.transporter.sendMail({
+        from,
+        to: recipient.ecorreo,
+        subject: `[Help Desk] ${title}`,
+        text: `Hola ${recipient.name},\n\n${message}\n\nEquipo de Soporte TI`,
+        html: `
+          <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+            <div style="background:#0f172a;color:#38bdf8;padding:14px 20px;font-weight:700;font-size:15px;">
+              Help Desk Interno · Comunicado Oficial
+            </div>
+            <div style="padding:20px;color:#1e293b;line-height:1.5;font-size:14px;">
+              <p style="margin-top:0;">Hola <strong>${this.escapeHtml(recipient.name)}</strong>,</p>
+              <h3 style="margin:0 0 8px 0;color:#0f172a;font-size:16px;">${this.escapeHtml(title)}</h3>
+              <p style="margin:0 0 16px 0;color:#334155;">${this.escapeHtml(message)}</p>
+              <div style="font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;">
+                Comunicado Interno · Equipo de Soporte TI
+              </div>
+            </div>
+          </div>
+        `,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Fallo controlado SMTP en broadcast hacia ${recipient.ecorreo}: ${String(error)}`,
+      );
+    }
+  }
+
+
+
+
+
+
+
+
   // [BLOQUE 2] Despacha notificación interna en PostgreSQL + correo SMTP sin bloquear el flujo principal
   async dispatch(payload: DispatchNotificationPayload): Promise<void> {
     try {
@@ -346,26 +399,48 @@ export class NotificationsService {
 
 
 
-
-
-
     const formattedTitle = `📢 [${sender.role} · ${sender.name}] ${dto.title}`;
 
-    for (const recipient of filteredRecipients) {
-      await this.dispatch({
-        userId: recipient.id,
-        ticketId: broadcastTicket?.id ?? null,
-        type: 'TICKET_ASSIGNED',
-        title: formattedTitle,
-        message: dto.message,
-      });
+    // [v2.9.0 · UPDATE] Inserción concurrente acotada por el pool (max 5) y despacho SSE/SMTP desacoplado para PgBouncer (6543)
+    if (filteredRecipients.length > 0) {
+      await Promise.all(
+        filteredRecipients.map((recipient) =>
+          this.prisma.orm.public.Notification.create({
+            userId: recipient.id,
+            ticketId: broadcastTicket?.id ?? null,
+            type: 'TICKET_ASSIGNED',
+            title: formattedTitle,
+            message: dto.message,
+          }),
+        ),
+      );
+
+      const nowIso = new Date().toISOString();
+      for (const recipient of filteredRecipients) {
+        this.eventEmitter.emit('notification.created', {
+          userId: recipient.id,
+          ticketId: broadcastTicket?.id ?? null,
+          type: 'TICKET_ASSIGNED',
+          title: formattedTitle,
+          message: dto.message,
+          createdAt: nowIso,
+        });
+      }
+
+      // [v2.9.0 · NEW] Envío SMTP en segundo plano sin retener conexiones del pool ni bloquear la respuesta HTTP
+      if (this.transporter) {
+        void Promise.allSettled(
+          filteredRecipients.map((recipient) =>
+            this.sendBroadcastEmailSafe(recipient, formattedTitle, dto.message),
+          ),
+        );
+      }
     }
 
     // [v2.8.0 · NEW] Habilita vigilancia @Cron únicamente si el comunicado tiene plazo de cierre automático
     if (hasDeadline) {
       this.hasPendingScheduledBroadcasts = true;
     }
-
 
     return {
       message: `Comunicado enviado a ${filteredRecipients.length} usuario(s) activo(s) (${target}).`,
@@ -375,6 +450,11 @@ export class NotificationsService {
       antecedentTicket: broadcastTicket,
     };
   }
+
+
+
+
+
 
   // [BLOQUE 5] Edita un comunicado abierto, deja fe de erratas y resetea isRead=false para todo el personal
   async updateAndResetBroadcast(

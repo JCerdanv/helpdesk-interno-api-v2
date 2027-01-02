@@ -7,6 +7,12 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com) y este
 
 ## - 2027-01-01
 
+### ⚡ Rendimiento y Resiliencia SQL (Performance)
+- **Conteo Agregado `COUNT(*)` en PostgreSQL (`PrismaService` · `TasksService` · `AppService`):** Sustitución de descargas completas de arreglos de IDs (`.select('id').all()`) por consultas SQL parametrizadas `SELECT COUNT(*)::int AS total` en la paginación de tickets (`GET /api/tasks`) y en el sensor de integridad del Seed (`GET /api/swagger-ux`).
+- **Despacho Concurrente Acotado en Comunicados Masivos (`POST /api/notifications/broadcast`):** Inserción paralela controlada por el pool (`max: 5`) y envío de notificaciones SSE + correos SMTP desacoplado en segundo plano para evitar bloqueos o errores de transacción con el Transaction Pooler de Supabase (puerto `6543`).
+
+## - 2027-01-01
+
 ### ✨ Agregado (Added)
 - **Telemetría Nativa de Memoria en Salud (`GET /api/health`):** Incorporación de `memoryMb` (`process.memoryUsage().rss`) y `memoryLimitMb` (`512`) en la respuesta del *Health Check* para auditar el consumo real de RAM en Render sin dependencias externas ni costo adicional.
 
