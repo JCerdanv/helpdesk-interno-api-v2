@@ -163,8 +163,10 @@ export class TasksService {
     };
   }
 
+  
   // review: US-11 y US-12 · EMPLEADO solo ve sus tickets; ADMIN y AGENTE ven todos con filtros y paginación vía Prisma ORM
   async findAll(filters: FilterTasksDto, user: AuthenticatedUser) {
+        
     const page = filters.page ?? 1;
     const limit = filters.limit ?? 10;
     const offset = (page - 1) * limit;
@@ -204,9 +206,37 @@ export class TasksService {
       baseQuery = baseQuery.where((f) => f.categoryId.eq(filters.categoryId!));
     }
 
-    // review: Ejecuta conteo total y página solicitada reutilizando el pool de Prisma sin abrir conexiones pg.Client por petición
-    const [matchingIds, rows] = await Promise.all([
-      baseQuery.select('id').all(),
+    
+    // [v2.9.0 · NEW] Construye condiciones parametrizadas para ejecutar SELECT COUNT(*) directo en PostgreSQL
+    const conditions: string[] = ['"deletedAt" IS NULL'];
+    const params: unknown[] = [];
+
+    if (user.role === 'EMPLEADO') {
+      params.push(user.id);
+      conditions.push(`"creatorId" = $${params.length}`);
+    } else if (filters.assigneeId) {
+      params.push(filters.assigneeId);
+      conditions.push(`"assigneeId" = $${params.length}`);
+    }
+
+    if (filters.status) {
+      params.push(filters.status);
+      conditions.push(`"status" = $${params.length}`);
+    }
+    if (filters.priority) {
+      params.push(filters.priority);
+      conditions.push(`"priority" = $${params.length}`);
+    }
+    if (filters.categoryId) {
+      params.push(filters.categoryId);
+      conditions.push(`"categoryId" = $${params.length}`);
+    }
+
+    const countSql = `SELECT COUNT(*)::int AS total FROM "tickets" WHERE ${conditions.join(' AND ')}`;
+
+    // review: Ejecuta conteo total y página solicitada reutilizando el pool sin traer todos los IDs a memoria
+    const [total, rows] = await Promise.all([
+      this.prisma.queryCount(countSql, params),
       baseQuery
         .orderBy((f) => f.createdAt.desc())
         .limit(limit)
@@ -214,7 +244,6 @@ export class TasksService {
         .all(),
     ]);
 
-    const total = matchingIds.length;
     const totalPages = Math.max(1, Math.ceil(total / limit));
 
     return {
@@ -227,6 +256,9 @@ export class TasksService {
       },
     };
   }
+
+
+
 
   // review: US-11 y US-12 · Consulta detalle verificando propiedad (Ownership) para EMPLEADO
   async findOne(id: string, user: AuthenticatedUser) {

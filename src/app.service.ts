@@ -93,7 +93,7 @@ export class AppService {
 
   // [v2.8.1 · UPDATE] Versión actualizada a v2.7 en la ruta raíz
   getHello(): string {
-    return 'Help Desk Interno API v2.8.1 operativa';
+    return 'Help Desk Interno API v2.9.0 operativa';
   }
 
   // [v2.7 · UPDATE] Consulta real a PostgreSQL (Supabase) cada 12h; responde en modo 'cached' el resto del tiempo
@@ -270,9 +270,10 @@ export class AppService {
   }
 
   
-
+  
   // [v2.5] Devuelve estado UX + validación ligera de si la BD mantiene el Seed intacto (45 tickets) o tiene cambios
   // [v2.8.0 · UPDATE] Caché en memoria de 15s para reducir en >95% las lecturas repetitivas a Supabase
+  // [v2.9.0 · UPDATE] Sustituye lectura completa (.all()) por COUNT(*) en SQL + consulta mínima de existencia
   async getSwaggerUxStatus(): Promise<SwaggerUxStatusResult> {
     const now = Date.now();
     if (this.swaggerUxCache && this.swaggerUxCache.expiresAt > now) {
@@ -285,29 +286,35 @@ export class AppService {
     const seedBaseline = 45;
     let totalTickets = seedBaseline;
     let seedStatus: 'INTACT_SEED' | 'MODIFIED_DATA' | 'UNKNOWN' = 'UNKNOWN';
-
+      
+    
     try {
-      const tickets = await this.prisma.orm.public.Ticket.select(
-        'id',
-        'createdAt',
-        'updatedAt',
-      )
-        .where((f) => f.deletedAt.isNull())
-        .all();
+      // [v2.9.0 · UPDATE] Conteo agregado COUNT(*) en SQL + lectura única del ticket más reciente
+      const [activeCount, latestUpdatedTicket] = await Promise.all([
+        this.prisma.queryCount(
+          'SELECT COUNT(*)::int AS total FROM "tickets" WHERE "deletedAt" IS NULL',
+        ),
+        this.prisma.orm.public.Ticket.select('createdAt', 'updatedAt')
+          .where((f) => f.deletedAt.isNull())
+          .orderBy((f) => f.updatedAt.desc())
+          .first(),
+      ]);
 
-      totalTickets = tickets.length;
+      totalTickets = activeCount;
 
-      const anyTicketEdited = tickets.some(
-        (t) =>
-          new Date(t.updatedAt).getTime() - new Date(t.createdAt).getTime() >
-          2000,
-      );
+      const anyTicketEdited = latestUpdatedTicket
+        ? new Date(latestUpdatedTicket.updatedAt).getTime() -
+            new Date(latestUpdatedTicket.createdAt).getTime() >
+          2000
+        : false;
 
       seedStatus =
         totalTickets === seedBaseline && !anyTicketEdited
           ? 'INTACT_SEED'
           : 'MODIFIED_DATA';
     } catch {}
+
+      
 
     const result: SwaggerUxStatusResult = {
       enabled: this.swaggerCustomUxEnabled,
@@ -324,6 +331,8 @@ export class AppService {
 
     return result;
   }
+
+
 
   setSwaggerUxStatus(enabled: boolean) {
     this.swaggerCustomUxEnabled = Boolean(enabled);

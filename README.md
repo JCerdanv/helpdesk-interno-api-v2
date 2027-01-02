@@ -1,10 +1,15 @@
-# Help Desk Interno API v2.8.1
+# Help Desk Interno API v2.9.0
 
 ---
 
 API REST escalable construida con **NestJS 12**, **TypeScript**, **Prisma ORM** y **PostgreSQL (Supabase)** para la gestión integral de tickets de soporte técnico, coordinación interna, trazabilidad histórica, métricas SLA/CSAT, comunicados masivos, control de acceso en base de datos y experiencia UX personalizada por usuario en Swagger UI.
 
 ---
+
+## Novedades de la versión v2.9.0
+
+* **Conteo Agregado `COUNT(*)` en PostgreSQL (`PrismaService` · `TasksService` · `AppService`):** Sustitución de descargas completas de arreglos de IDs (`.select('id').all()`) por consultas SQL parametrizadas `SELECT COUNT(*)::int AS total` en la paginación de tickets (`GET /api/tasks`) y en el sensor de integridad del Seed (`GET /api/swagger-ux`).
+* **Despacho Concurrente Acotado en Comunicados Masivos (`POST /api/notifications/broadcast`):** Inserción paralela controlada por el pool (`max: 5`) y envío de notificaciones SSE + correos SMTP desacoplado en segundo plano para evitar bloqueos o errores de transacción con el Transaction Pooler de Supabase (puerto `6543`).
 
 ## Novedades de la versión v2.8.0
 
@@ -200,7 +205,6 @@ El esquema relacional está gestionado mediante contrato tipado (`src/prisma/con
    cd helpdesk-interno-api-v2
    pnpm install
    ```
-
 2. **Configurar las variables de entorno:**
    Copia el archivo de ejemplo y ajusta tu `DATABASE_URL` de PostgreSQL (`>= 15`), `JWT_SECRET`, visibilidad granular de Swagger UI (`SWAGGER_SHOW_*`) y credenciales SMTP opcionales (Ethereal, Mailtrap, Resend o Gmail):
    ```bash
@@ -220,7 +224,7 @@ El esquema relacional está gestionado mediante contrato tipado (`src/prisma/con
    pnpm run start:dev
    ```
    * **API Base:** `http://localhost:3000/api`
-   * **Swagger UI Interactivo (`UX v2.8.1`):** `http://localhost:3000/api/docs`
+   * **Swagger UI Interactivo (`UX v2.9.0`):** `http://localhost:3000/api/docs`
    * **Health Check (Monitoreo):** `http://localhost:3000/api/health` *(habilitado con `ENABLE_HEALTH_CHECK=true` en `.env` con ping real a Supabase cada 12h)*
 
 ### Monitoreo de Disponibilidad (`GET /api/health`)
@@ -411,7 +415,7 @@ Las métricas separan automáticamente los indicadores puros de **Soporte Técni
 
 | Método | Ruta | Acceso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api` | Público | Verifica estado operativo (`API Help Desk Interno API v2.8.1 operativa`) |
+| `GET` | `/api` | Público | Verifica estado operativo (`Help Desk Interno API v2.9.0 operativa`) |
 | `GET` | `/api/health` | Público | Health check (6 req/min por IP) con consulta real a Supabase cada 12h (`mode: live \| cached`) |
 | `GET` | `/api/system/access-control` | Público | Consulta el estado de `maintenanceMode` y `registrationClosed` en `system_configs` |
 | `PATCH` | `/api/system/access-control` | `ADMIN` | Activa/desactiva modo mantenimiento o cierre de registro en PostgreSQL |
@@ -481,4 +485,4 @@ pnpm run build
 
 ## 👨‍💻 Autor
 
-Desarrollado por **JCerdanv** — Help Desk Interno API v2.8.1 — Backend
+Desarrollado por **JCerdanv** — Help Desk Interno API v2.9.0 — Backend
